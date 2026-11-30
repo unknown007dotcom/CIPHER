@@ -12,7 +12,7 @@ and a real offline WiX MSI installer.
 > upload), offline voice, kill/restart memory recovery, external-AI single & multi-step
 > workflow delegation, security-gate harnesses, offline Windows OCR / Vision fallback
 > (`CIPHER.VisionTest`), Stage 11 performance & footprint benchmarks (`CIPHER.Benchmark`),
-> and a CI-built `CIPHER.msi` (~347 MiB) verified end-to-end by `verify-offline-install.ps1`
+> and a CI-built `CIPHER.msi` (~472 MiB) verified end-to-end by `verify-offline-install.ps1`
 > (install, payload verification, self-contained launch, uninstall, and user-data preservation).**
 > Before tagging v1.0.0, physical interactive Windows 10/11 desktop sign-off is still recommended
 > alongside the automated CI runner verification.
