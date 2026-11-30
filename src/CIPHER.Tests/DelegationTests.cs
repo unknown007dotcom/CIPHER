@@ -164,7 +164,10 @@ public sealed class DelegationTests : IDisposable
             "{\"choices\":[{\"message\":{\"content\":\"Here is a plan:\\nCOMMAND: open Notepad\\nCOMMAND: switch to Notepad\\nCOMMAND: type Hello workflow\"}}]}");
         var executor = CreateExecutor(handler, o => o);
 
-        var result = await executor.ExecuteAsync(Parse("ask ai draft a note in Notepad"), CommandContext.Current);
+        var result = await executor.ExecuteAsync(
+            Parse("ask ai draft a note in Notepad"),
+            CommandContext.Current,
+            CancellationToken.None);
 
         Assert.True(result.Success);
         Assert.NotNull(result.Data);
