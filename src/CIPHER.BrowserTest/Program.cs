@@ -136,17 +136,24 @@ internal static class Program
                 pageText.Contains("ada@example.com", StringComparison.Ordinal),
                 $"Page text begins: {Truncate(pageText, 160)}");
 
-            // 6. Tabs: open details in a new tab, then switch back.
-            await session.NewTabAsync($"{baseUrl}/details");
-            var tabs = await session.ListTabsAsync();
+            // 6. Tabs: open details in a new tab, list, switch back, and close via TaskEngine commands.
+            var newTab = await engine.ExecuteTextAsync($"browser new tab {baseUrl}/details");
+            var listTabs = await engine.ExecuteTextAsync("browser list tabs");
             var detailsTitle = await session.GetTitleAsync();
-            await session.SwitchToTabAsync(0);
+            var switchTab = await engine.ExecuteTextAsync("switch to tab 1");
             var backTitle = await session.GetTitleAsync();
-            Report("Multi-tab open and switch back",
-                tabs.Count == 2 &&
+            var closeTab = await engine.ExecuteTextAsync("browser close tab 2");
+            var remainingTabs = await session.ListTabsAsync();
+            Report("Multi-tab open, list, switch, and close via commands",
+                newTab.Status == CipherTaskStatus.Succeeded &&
+                listTabs.Status == CipherTaskStatus.Succeeded &&
+                (listTabs.ActionResult?.Message.Contains("2 browser tab(s) open") ?? false) &&
+                switchTab.Status == CipherTaskStatus.Succeeded &&
+                closeTab.Status == CipherTaskStatus.Succeeded &&
                 detailsTitle == "CIPHER Test Details" &&
-                backTitle == "CIPHER Browser Test Form",
-                $"Tabs: {tabs.Count}; details title: '{detailsTitle}'; back title: '{backTitle}'.");
+                backTitle == "CIPHER Browser Test Form" &&
+                remainingTabs.Count == 1,
+                $"List: '{listTabs.ActionResult?.Message}'; details title: '{detailsTitle}'; back title: '{backTitle}'; remaining: {remainingTabs.Count}.");
 
             // 7. Download a file and verify its contents.
             await session.OpenAsync($"{baseUrl}/download");

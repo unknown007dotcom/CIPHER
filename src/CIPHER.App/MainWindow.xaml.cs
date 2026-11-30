@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Drawing;
 using System.Windows;
@@ -27,6 +28,7 @@ public partial class MainWindow : Window
         _viewModel = new MainWindowViewModel();
         DataContext = _viewModel;
         _viewModel.PropertyChanged += ViewModel_PropertyChanged;
+        _viewModel.Conversation.CollectionChanged += Conversation_CollectionChanged;
         Closing += MainWindow_Closing;
         CreateTrayIcon();
     }
@@ -142,11 +144,15 @@ public partial class MainWindow : Window
 
     private void UpdateWindowLayout()
     {
-        Height = !_viewModel.IsExpanded
+        var workArea = SystemParameters.WorkArea;
+        var targetHeight = !_viewModel.IsExpanded
             ? 86
             : _viewModel.IsSettingsOpen
                 ? 650
                 : 560;
+
+        Width = Math.Min(780, Math.Max(MinWidth, workArea.Width - 24));
+        Height = Math.Min(targetHeight, Math.Max(86, workArea.Height - 24));
         PositionAtTopCenter();
     }
 
@@ -155,6 +161,57 @@ public partial class MainWindow : Window
         var workArea = SystemParameters.WorkArea;
         Left = workArea.Left + ((workArea.Width - Width) / 2);
         Top = workArea.Top + 12;
+    }
+
+    private void Conversation_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Add && _viewModel.Conversation.Count > 0)
+        {
+            ConversationList.ScrollIntoView(_viewModel.Conversation[^1]);
+        }
+    }
+
+    private void CommandInput_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Up)
+        {
+            if (_viewModel.TryNavigateHistory(-1))
+            {
+                CommandInput.CaretIndex = CommandInput.Text.Length;
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Down)
+        {
+            if (_viewModel.TryNavigateHistory(1))
+            {
+                CommandInput.CaretIndex = CommandInput.Text.Length;
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Escape)
+        {
+            if (_viewModel.IsBusy)
+            {
+                _viewModel.RequestCancellation();
+            }
+            else if (_viewModel.IsSettingsOpen)
+            {
+                _viewModel.IsSettingsOpen = false;
+            }
+            else if (!string.IsNullOrEmpty(_viewModel.Input))
+            {
+                _viewModel.Input = string.Empty;
+            }
+
+            e.Handled = true;
+        }
     }
 
     private void CommandInput_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -219,6 +276,7 @@ public partial class MainWindow : Window
 
         _viewModel.RequestCancellation();
         _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
+        _viewModel.Conversation.CollectionChanged -= Conversation_CollectionChanged;
 
         if (_hotkeyRegistered)
         {

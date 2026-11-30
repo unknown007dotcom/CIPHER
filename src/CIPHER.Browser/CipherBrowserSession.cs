@@ -25,7 +25,10 @@ public sealed class CipherBrowserSession : IAsyncDisposable
 
     public BrowserSessionOptions Options => _options;
 
-    public string? CurrentUrl => _activePage?.Url;
+    public string? CurrentUrl =>
+        _browser is { IsConnected: true } && _activePage is { IsClosed: false }
+            ? _activePage.Url
+            : null;
 
     public async Task OpenAsync(string url, CancellationToken cancellationToken = default)
     {
@@ -185,6 +188,57 @@ public sealed class CipherBrowserSession : IAsyncDisposable
         await _activePage.BringToFrontAsync().ConfigureAwait(false);
     }
 
+    public async Task<BrowserCloseTabOutcome> CloseTabAsync(int? index = null, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var livePages = _pages.Where(page => !page.IsClosed).ToList();
+        if (livePages.Count == 0)
+        {
+            throw new InvalidOperationException("No browser tabs are open.");
+        }
+
+        int targetIndex;
+        if (index is null)
+        {
+            var activeIndex = _activePage is null
+                ? -1
+                : livePages.FindIndex(page => ReferenceEquals(page, _activePage));
+            targetIndex = activeIndex >= 0 ? activeIndex : livePages.Count - 1;
+        }
+        else
+        {
+            if (index.Value < 0 || index.Value >= livePages.Count)
+            {
+                throw new ArgumentOutOfRangeException(nameof(index), $"Only {livePages.Count} tab(s) are open.");
+            }
+
+            targetIndex = index.Value;
+        }
+
+        var targetPage = livePages[targetIndex];
+        var closedUrl = targetPage.Url;
+        await targetPage.CloseAsync().ConfigureAwait(false);
+
+        var remaining = _pages.Where(page => !page.IsClosed).ToList();
+        _activePage = remaining.Count == 0
+            ? null
+            : remaining[Math.Min(targetIndex, remaining.Count - 1)];
+
+        if (_activePage is not null)
+        {
+            try
+            {
+                await _activePage.BringToFrontAsync().ConfigureAwait(false);
+            }
+            catch (PlaywrightException)
+            {
+                // Bringing a tab to the front is best-effort.
+            }
+        }
+
+        return new BrowserCloseTabOutcome(targetIndex, closedUrl, remaining.Count, _activePage?.Url);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed)
@@ -237,9 +291,14 @@ public sealed class CipherBrowserSession : IAsyncDisposable
     private async Task StartAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_context is not null)
+        if (_context is not null && _browser is { IsConnected: true })
         {
             return;
+        }
+
+        if (_context is not null || _browser is not null || _playwright is not null)
+        {
+            await ResetDisconnectedStateAsync().ConfigureAwait(false);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -260,10 +319,48 @@ public sealed class CipherBrowserSession : IAsyncDisposable
             Headless = _options.Headless,
             ExecutablePath = string.IsNullOrWhiteSpace(_options.ExecutablePath) ? null : _options.ExecutablePath
         }).ConfigureAwait(false);
+        _browser.Disconnected += (_, _) =>
+        {
+            _activePage = null;
+        };
         _context = await _browser.NewContextAsync(new BrowserNewContextOptions
         {
             AcceptDownloads = true
         }).ConfigureAwait(false);
+    }
+
+    private async Task ResetDisconnectedStateAsync()
+    {
+        try
+        {
+            if (_context is not null)
+            {
+                await _context.CloseAsync().ConfigureAwait(false);
+            }
+        }
+        catch (PlaywrightException)
+        {
+            // Already closed.
+        }
+
+        try
+        {
+            if (_browser is not null)
+            {
+                await _browser.CloseAsync().ConfigureAwait(false);
+            }
+        }
+        catch (PlaywrightException)
+        {
+            // Already disconnected.
+        }
+
+        _playwright?.Dispose();
+        _context = null;
+        _browser = null;
+        _playwright = null;
+        _pages.Clear();
+        _activePage = null;
     }
 
     private void RegisterPage(IPage page)

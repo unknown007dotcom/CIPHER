@@ -36,17 +36,49 @@ public sealed class UiElementService
         _inputService = inputService ?? throw new ArgumentNullException(nameof(inputService));
     }
 
+    public enum ElementSearchStatus
+    {
+        Found,
+        NotFound,
+        Ambiguous
+    }
+
     public sealed record ElementMatch(AutomationElement Element, int Score, string MatchedBy);
+
+    public sealed record ElementSearchResult(
+        ElementSearchStatus Status,
+        ElementMatch? Match,
+        IReadOnlyList<string> AmbiguousCandidates)
+    {
+        public static ElementSearchResult NotFound { get; } =
+            new(ElementSearchStatus.NotFound, null, Array.Empty<string>());
+
+        public static ElementSearchResult Found(ElementMatch match) =>
+            new(ElementSearchStatus.Found, match, Array.Empty<string>());
+
+        public static ElementSearchResult Ambiguous(IReadOnlyList<string> candidates) =>
+            new(ElementSearchStatus.Ambiguous, null, candidates);
+    }
 
     public sealed record ActivationResult(bool Activated, string Method, string? StateAfter);
 
     /// <summary>Finds the best element matching a spoken/typed name within a window.</summary>
     public ElementMatch? FindElement(AutomationElement scope, string name, bool preferTextEntry = false)
     {
+        var result = SearchElement(scope, name, preferTextEntry);
+        return result.Status == ElementSearchStatus.Found ? result.Match : null;
+    }
+
+    /// <summary>
+    /// Searches for a named UI element and distinguishes a unique best match from an
+    /// ambiguous partial match where multiple distinct controls tie at the top score.
+    /// </summary>
+    public ElementSearchResult SearchElement(AutomationElement scope, string name, bool preferTextEntry = false)
+    {
         ArgumentNullException.ThrowIfNull(scope);
         if (string.IsNullOrWhiteSpace(name))
         {
-            return null;
+            return ElementSearchResult.NotFound;
         }
 
         var trimmedName = name.Trim();
@@ -65,7 +97,7 @@ public sealed class UiElementService
                 preferTextEntry);
             if (exact is not null)
             {
-                return exact;
+                return ElementSearchResult.Found(exact);
             }
         }
 
@@ -81,15 +113,17 @@ public sealed class UiElementService
                 preferTextEntry);
             if (byId is not null)
             {
-                return byId;
+                return ElementSearchResult.Found(byId);
             }
         }
 
-        // 3. Partial name scan.
+        // 3. Partial name scan with ambiguity detection across distinct top-scored controls.
         try
         {
             var all = scope.FindAll(TreeScope.Descendants, System.Windows.Automation.Condition.TrueCondition);
-            ElementMatch? best = null;
+            var topMatches = new List<(ElementMatch Match, string Label)>();
+            var bestScore = int.MinValue;
+
             foreach (AutomationElement element in all)
             {
                 string elementName;
@@ -109,17 +143,48 @@ public sealed class UiElementService
                 }
 
                 var scored = Score(element, 50, "partial name", preferTextEntry);
-                if (scored is not null && (best is null || scored.Score > best.Score))
+                if (scored is null)
                 {
-                    best = scored;
+                    continue;
+                }
+
+                if (scored.Score > bestScore)
+                {
+                    bestScore = scored.Score;
+                    topMatches.Clear();
+                    topMatches.Add((scored, elementName.Trim()));
+                }
+                else if (scored.Score == bestScore)
+                {
+                    topMatches.Add((scored, elementName.Trim()));
                 }
             }
 
-            return best;
+            if (topMatches.Count == 0)
+            {
+                return ElementSearchResult.NotFound;
+            }
+
+            // Only flag ambiguity for enabled/onscreen controls (positive score) that
+            // actually have distinct user-facing names.
+            if (bestScore > 0 && topMatches.Count > 1)
+            {
+                var distinctNames = topMatches
+                    .Select(entry => entry.Label)
+                    .Where(label => label.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (distinctNames.Count > 1)
+                {
+                    return ElementSearchResult.Ambiguous(distinctNames);
+                }
+            }
+
+            return ElementSearchResult.Found(topMatches[0].Match);
         }
         catch (ElementNotAvailableException)
         {
-            return null;
+            return ElementSearchResult.NotFound;
         }
     }
 

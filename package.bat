@@ -45,13 +45,18 @@ if errorlevel 1 (
   exit /b 5
 )
 
-if not exist "%ROOT%artifacts\CIPHER.msi" (
+set "MSI=%ROOT%artifacts\CIPHER.msi"
+if not exist "%MSI%" (
   echo [ERROR] The WiX build reported success but artifacts\CIPHER.msi was not produced. >> "%LOG%"
   echo [ERROR] The WiX build reported success but artifacts\CIPHER.msi was not produced. See %LOG%
   exit /b 6
 )
-echo [PASSED] CIPHER.msi built successfully: %ROOT%artifacts\CIPHER.msi >> "%LOG%"
-echo [PASSED] CIPHER.msi built successfully: %ROOT%artifacts\CIPHER.msi
+
+powershell -NoProfile -Command "$h=(Get-FileHash -LiteralPath '%MSI%' -Algorithm SHA256).Hash.ToLowerInvariant(); \"$h  CIPHER.msi\" | Set-Content -LiteralPath '%MSI%.sha256' -Encoding ascii" >> "%LOG%" 2>&1
+
+echo [PASSED] CIPHER.msi built successfully: %MSI% >> "%LOG%"
+echo [PASSED] CIPHER.msi built successfully: %MSI%
 echo [INFO] Harvested MSI: %MSI%
+echo [INFO] Checksum file: %MSI%.sha256
 echo [INFO] Log: %LOG%
 exit /b 0

@@ -38,6 +38,9 @@ public sealed class MemoryCommandTextTests
     [InlineData("list aliases", MemoryCommandKind.ListAliases, "")]
     [InlineData("show apps", MemoryCommandKind.ListAppPaths, "")]
     [InlineData("list learned apps", MemoryCommandKind.ListAppPaths, "")]
+    [InlineData("list history", MemoryCommandKind.ListHistory, "")]
+    [InlineData("show command history", MemoryCommandKind.ListHistory, "")]
+    [InlineData("recent commands", MemoryCommandKind.ListHistory, "")]
     public void ParsesOtherMemoryCommands(string input, MemoryCommandKind expectedKind, string expectedName)
     {
         var parsed = MemoryCommandText.TryParse(input, out var command);
@@ -118,5 +121,24 @@ public sealed class MemoryCommandHandlerTests
         var result = await handler.TryHandleAsync("loop");
 
         Assert.Equal(MemoryHandlingKind.NotHandled, result.Kind);
+    }
+
+    [Fact]
+    public async Task ListHistoryCommandFormatsEmptyAndRecentEntries()
+    {
+        var store = new FakeMemoryStore();
+        var handler = new MemoryCommandHandler(store);
+
+        var empty = await handler.TryHandleAsync("list history");
+        Assert.Equal(MemoryHandlingKind.Responded, empty.Kind);
+        Assert.Contains("No commands", empty.Response);
+
+        await store.AddHistoryAsync("open notepad", "Succeeded", "Opened Notepad.");
+        await store.AddHistoryAsync("what time is it", "Succeeded", "10:30 AM");
+
+        var populated = await handler.TryHandleAsync("recent commands");
+        Assert.Equal(MemoryHandlingKind.Responded, populated.Kind);
+        Assert.Contains("what time is it", populated.Response);
+        Assert.Contains("open notepad", populated.Response);
     }
 }

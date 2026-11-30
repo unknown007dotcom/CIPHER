@@ -46,10 +46,12 @@ and a real offline WiX MSI installer.
   - create/list/copy/move/rename files and folders;
   - move deleted items to a reversible local quarantine instead of permanently deleting them.
 - Playwright browser automation (Stage 5): open websites, read page title/text, fill
-  fields and buttons by accessible role/label, and save downloads locally
-  (never executed). Only http/https URLs open; credential-bearing URLs and
-  credential-field fills are blocked, and dangerous buttons confirm first. The
-  browser launches lazily and visibly when a browser command runs.
+  fields and buttons by accessible role/label, manage browser tabs (`browser list tabs`,
+  `browser new tab [url]`, `switch to tab <n>`, `browser close tab [n]`), self-heal if the
+  headed browser window is closed, and save downloads locally (never executed). Only
+  http/https URLs open; credential-bearing URLs and credential-field fills are blocked,
+  and dangerous buttons confirm first. The browser launches lazily and visibly when a
+  browser command runs.
 - External AI delegation (Stage 8, optional and off by default): `ask ai <question>`
   shows the exact prompt for your approval, then sends it to a configurable
   OpenAI-compatible endpoint (cloud or a local model server). The API key is stored
@@ -60,17 +62,23 @@ and a real offline WiX MSI installer.
   that ends mid-task is reported (and marked interrupted, never auto re-run) at the next
   start. Teach CIPHER with `alias morning = open notepad` and
   `remember app my editor at C:\Tools\editor.exe`; `list aliases` / `list apps` /
-  `forget …` manage them. Aliases expand through the same safety-checked command flow.
+  `list history` / `forget …` manage them, and Up/Down arrows in the command box recall
+  recent commands. Aliases expand through the same safety-checked command flow.
 - Security & recovery (Stage 9): a hash-chained local audit log (see `verify audit log`),
-  credential-shaped redaction in the journal and audit log, quarantine recovery
-  (`list quarantine`, `restore <name>` with confirmation), a `--safe-mode` startup flag,
-  and a threat model in `docs/THREAT_MODEL.md`.
+  credential-shaped redaction in the journal and audit log, protected-path enforcement
+  covering both Windows system folders and CIPHER's internal audit/secret/program
+  locations, quarantine recovery (`list quarantine`, `restore <name>` with confirmation),
+  a `--safe-mode` startup flag, and a threat model in `docs/THREAT_MODEL.md`.
 - Offline voice (Stage 6): Vosk speech recognition with “Hey CIPHER” wake-phrase
   listening (off by default, microphone only open while enabled) and push-to-talk via
   the 🎙 button; recognized speech runs through the same deterministic command engine.
-  Optional eSpeak NG speech output for results. The model is loaded only while
-  listening — unzip `vosk-model-small-en-us-0.15` into
-  `%LocalAppData%\CIPHER\models` (the installer will bundle it later).
+  Optional eSpeak NG speech output for results. The speech model is loaded only while
+  listening and disposed immediately when listening stops (the offline MSI bundles it,
+  or unzip `vosk-model-small-en-us-0.15` into `%LocalAppData%\CIPHER\models` in a dev
+  checkout).
+- Performance & footprint benchmark harness (Stage 11, `CIPHER.Benchmark` / `benchmark.bat`):
+  measures parser, policy, TaskEngine, SQLite retrieval, audit verification, WPF shell
+  cold-start/idle RAM/CPU, and `CIPHER.msi` size/install/uninstall timings on every CI run.
 - Built-in informational commands: help, time, date, and system information.
 - Automated tests for the parser, policy, wake-phrase handling, and task engine.
 - Windows batch scripts for setup checks, dependency checks, build, test, package gating, and
@@ -88,7 +96,8 @@ The following are planned stages, not current claims:
 - Browser-based AI platforms and multi-step delegated workflows (Stage 8 follow-ups;
   API-based delegation is implemented).
 - Windows Graphics Capture/OCR fallback.
-- Performance benchmark report against the target budgets (Stage 11).
+- Interactive physical-machine benchmark comparison to pair with the automated CI Stage 11
+  benchmark report (`artifacts/benchmark-report.md`).
 
 The microphone button is push-to-talk and only opens the microphone while listening is
 active; when the speech model is missing it explains where to install it instead of
@@ -116,6 +125,11 @@ verify audit log
 browser fill Email with ada@example.com
 browser click Submit registration
 browser download Download hello.txt
+browser new tab https://example.com
+browser list tabs
+switch to tab 1
+browser close tab 2
+list history
 create folder C:\Temp\CIPHER-Test
 create folder in C:\Temp called CIPHER-Test
 create file C:\Temp\cipher-note.txt
@@ -188,7 +202,8 @@ it never downloads anything at install time. See `docs/TEST_REPORT_STAGE10.md`.
 | `install-dependencies.bat` | Verifies the staged offline dependency bundle. It never downloads dependencies and fails closed when payloads are missing. |
 | `build.bat` | Restores and builds the solution with logging and exit codes. |
 | `test.bat` | Runs automated tests, writes a TRX file, and creates a test report. |
-| `package.bat` | Verifies the dependency bundle (SHA-256 manifest), publishes the app self-contained, and builds the real `CIPHER.msi` into `artifacts\`. |
+| `benchmark.bat` | Builds and runs `CIPHER.Benchmark`, emitting Markdown and JSON performance reports into `artifacts\`. |
+| `package.bat` | Verifies the dependency bundle (SHA-256 manifest), publishes the app self-contained, builds `artifacts\CIPHER.msi`, and writes `artifacts\CIPHER.msi.sha256`. |
 | `scripts\stage-dependencies.ps1` | One-time staging of offline payloads (Vosk model, libvosk, eSpeak NG, Chromium, licenses) + manifest regeneration. The only step that downloads. |
 | `clean.bat` | Removes `bin`, `obj`, test results, and `.vs` data without deleting source, dependencies, release artifacts, or user data. |
 
@@ -213,15 +228,16 @@ CIPHER/
     CIPHER.DelegationTest/ Loopback fake-endpoint delegation harness (Stage 8)
     CIPHER.SecurityTest/   Cross-process audit-chain harness (Stage 9)
     CIPHER.Installer/      WiX v5 per-user MSI project (Stage 10; built by package.bat)
+    CIPHER.Benchmark/      Performance, memory, startup, and MSI benchmark harness (Stage 11)
   scripts/               Dependency staging + SHA-256 manifest verification (Stage 10)
   docs/
   dependencies/       Offline dependency staging instructions (large files not in Git)
   .github/workflows/  Windows build/test pipeline
 ```
 
-Future modules (Vision/OCR fallback, the Stage 10 installer project) will be added only when
-their implementations are real enough to build and test; empty placeholder projects are
-intentionally avoided.
+Future modules (such as an optional Vision/OCR fallback) will be added only when their
+implementations are real enough to build and test; empty placeholder projects are intentionally
+avoided.
 
 ## Security model
 

@@ -9,6 +9,38 @@ once the first tested release exists.
 
 ### Added
 
+- Stage 11 performance & footprint benchmark harness (`src/CIPHER.Benchmark`, `benchmark.bat`,
+  and CI job step): measures deterministic parser, policy, TaskEngine, SQLite memory lookup,
+  audit-chain verification, WPF shell startup + idle RAM/CPU, and `CIPHER.msi` size + silent
+  install/uninstall timings into `artifacts/benchmark-report.md` and `.json`.
+- First-class multi-tab browser commands (`browser list tabs` / `list tabs`, `browser new tab [url]`,
+  `switch to tab <n>`, `browser close tab [n]`) wired through parser, policy, executor, and
+  `CIPHER.BrowserTest`, plus self-healing browser recovery if the headed Chromium window is closed.
+- Command-history recall (`list history` / `recent commands` plus Up/Down arrow recall and
+  `Escape` cancel/clear in the WPF command box), automatic conversation scrolling, and a
+  scrollable/work-area-clamped Settings panel for 125%–150% DPI displays.
+- Ambiguous UI element detection (`ELEMENT_AMBIGUOUS`) in `UiElementService` /
+  `WindowsActionExecutor` so tied partial-name controls list candidates instead of clicking blindly.
+
+### Fixed
+
+- Hardened file-policy path resolution (`PathSafety`, `DefaultActionPolicy`, `WindowsActionExecutor`):
+  `create folder in <dir> called <name>` now validates the combined target path, bare-filename
+  `copy`/`move`/`rename` destinations resolve against the source directory in policy just as in
+  execution, recursive self-subdirectory copy/move is blocked, and CIPHER's own program/audit/secret
+  paths (`%LocalAppData%\CIPHERProgram`, `logs`, `secrets`, `Quarantine`, `settings.json`,
+  `cipher-memory.db`) are protected.
+- Replaced raw substring credential-field matching with identifier/camelCase token-sequence
+  matching so innocent fields like `"Shipping address"`, `"Recipient"`, and `"Secretary"` are no
+  longer false-blocked by `"pin"`/`"secret"`, while `"PIN"`, `"userPin"`, `"pin_code"`, `"PIN2"`,
+  and `"oneTimeCode"` remain blocked; also added a runtime `IsPassword` focus guard to `type <text>`.
+- `StopListening` in `MainWindowViewModel` now disposes the `VoskMicrophoneListener` immediately
+  after flushing pending audio so the native Vosk speech model is released from RAM when the
+  microphone closes.
+- `go to <url>` now routes to `OpenWebsite` instead of `SwitchWindow` when the target looks like a
+  domain or URL scheme, while `go to <window>` continues to switch desktop windows.
+- `package.bat` now defines `%MSI%` properly and emits `artifacts\CIPHER.msi.sha256`.
+
 - Stage 10 offline WiX MSI (CI-verified; see `docs/TEST_REPORT_STAGE10.md`): per-user
   x64 `CIPHER.msi` (~347 MiB) bundling the self-contained app, Vosk model, eSpeak NG,
   Chromium, and licenses; dependency staging with an enforced SHA-256 manifest;
@@ -108,5 +140,5 @@ once the first tested release exists.
 
 ### Not yet released
 
-- Voice recognition/synthesis, SQLite memory, browser automation, external AI delegation,
-  recovery, performance benchmarks, and the offline WiX MSI remain staged work.
+- Clean-machine offline VM install/uninstall sign-off and physical-session desktop/voice/DPI
+  validation remain before cutting v1.0.0.

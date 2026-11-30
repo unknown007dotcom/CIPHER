@@ -235,4 +235,178 @@ public sealed class DefaultActionPolicyTests
         Assert.True(decision.IsAllowed);
         Assert.True(decision.RequiresConfirmation);
     }
+
+    [Fact]
+    public void CreateFolder_CombinedArgumentIntoProtectedPath_IsBlocked()
+    {
+        var windowsPath = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var command = new ParsedCommand(
+            "create folder",
+            "create folder",
+            IntentKind.CreateFolder,
+            Target: "C:\\Temp",
+            Argument: Path.Combine(windowsPath, "CipherProbe"));
+
+        var decision = _policy.Evaluate(command, _context);
+
+        Assert.False(decision.IsAllowed);
+    }
+
+    [Fact]
+    public void CopyPath_FromProtectedDirectoryToBareFilename_IsBlocked()
+    {
+        var windowsPath = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var command = new ParsedCommand(
+            "copy win.ini",
+            "copy win.ini",
+            IntentKind.CopyPath,
+            Target: Path.Combine(windowsPath, "win.ini"),
+            SecondaryTarget: "copy-in-windows.ini");
+
+        var decision = _policy.Evaluate(command, _context);
+
+        Assert.False(decision.IsAllowed);
+    }
+
+    [Fact]
+    public void CopyPath_FromProtectedDirectoryToSafeExplicitPath_IsAllowed()
+    {
+        var windowsPath = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var safeTarget = Path.Combine(Path.GetTempPath(), "cipher-safe-copy.ini");
+        var command = new ParsedCommand(
+            "copy win.ini",
+            "copy win.ini",
+            IntentKind.CopyPath,
+            Target: Path.Combine(windowsPath, "win.ini"),
+            SecondaryTarget: safeTarget);
+
+        var decision = _policy.Evaluate(command, _context);
+
+        Assert.True(decision.IsAllowed);
+        Assert.False(decision.RequiresConfirmation);
+    }
+
+    [Fact]
+    public void CopyOrMove_IntoOwnSubdirectory_IsBlocked()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cipher-folder");
+        var child = Path.Combine(root, "nested", "backup");
+
+        var copyDecision = _policy.Evaluate(
+            new ParsedCommand("copy", "copy", IntentKind.CopyPath, Target: root, SecondaryTarget: child),
+            _context);
+        var moveDecision = _policy.Evaluate(
+            new ParsedCommand("move", "move", IntentKind.MovePath, Target: root, SecondaryTarget: child),
+            _context);
+
+        Assert.False(copyDecision.IsAllowed);
+        Assert.False(moveDecision.IsAllowed);
+    }
+
+    [Fact]
+    public void CipherInternalPathsAndInstallFolder_AreProtected()
+    {
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(localAppData))
+        {
+            return;
+        }
+
+        var protectedTargets = new[]
+        {
+            Path.Combine(localAppData, "CIPHERProgram", "CIPHER.exe"),
+            Path.Combine(localAppData, "CIPHER", "logs", "cipher-audit.log"),
+            Path.Combine(localAppData, "CIPHER", "secrets", "ai-api-key.bin"),
+            Path.Combine(localAppData, "CIPHER", "Quarantine", "item.txt"),
+            Path.Combine(localAppData, "CIPHER", "cipher-memory.db"),
+            Path.Combine(localAppData, "CIPHER", "settings.json")
+        };
+
+        foreach (var target in protectedTargets)
+        {
+            var decision = _policy.Evaluate(
+                new ParsedCommand("delete", "delete", IntentKind.DeletePath, Target: target, Risk: RiskLevel.Critical),
+                _context);
+            Assert.False(decision.IsAllowed, $"Expected '{target}' to be protected.");
+        }
+
+        var userArtifact = Path.Combine(localAppData, "CIPHER", "Results", "ai-reply.txt");
+        var allowedDecision = _policy.Evaluate(
+            new ParsedCommand("delete", "delete", IntentKind.DeletePath, Target: userArtifact, Risk: RiskLevel.Critical),
+            _context);
+        Assert.True(allowedDecision.IsAllowed);
+        Assert.True(allowedDecision.RequiresConfirmation);
+    }
+
+    [Theory]
+    [InlineData("Shipping address")]
+    [InlineData("Recipient name")]
+    [InlineData("Shopping notes")]
+    [InlineData("Opinion summary")]
+    [InlineData("Secretary office")]
+    public void InnocentFieldNamesContainingCredentialSubstrings_AreAllowed(string fieldName)
+    {
+        var uiDecision = _policy.Evaluate(
+            new ParsedCommand("type", "type", IntentKind.TypeIntoUiElement, Target: fieldName, Argument: "123 Main St"),
+            _context);
+        var browserDecision = _policy.Evaluate(
+            new ParsedCommand("fill", "fill", IntentKind.BrowserFillField, Target: fieldName, Argument: "123 Main St"),
+            _context);
+
+        Assert.True(uiDecision.IsAllowed, $"UI field '{fieldName}' was unexpectedly blocked.");
+        Assert.True(browserDecision.IsAllowed, $"Browser field '{fieldName}' was unexpectedly blocked.");
+    }
+
+    [Theory]
+    [InlineData("PIN")]
+    [InlineData("userPin")]
+    [InlineData("pin_code")]
+    [InlineData("PIN2")]
+    [InlineData("userPassword")]
+    [InlineData("oneTimeCode")]
+    [InlineData("cardCvv")]
+    [InlineData("clientSecret")]
+    public void CredentialIdentifierVariants_AreBlocked(string fieldName)
+    {
+        var decision = _policy.Evaluate(
+            new ParsedCommand("fill", "fill", IntentKind.BrowserFillField, Target: fieldName, Argument: "value"),
+            _context);
+
+        Assert.False(decision.IsAllowed, $"Credential field '{fieldName}' should be blocked.");
+        Assert.Equal(RiskLevel.Critical, decision.Risk);
+    }
+
+    [Fact]
+    public void BrowserTabCommands_FollowExpectedPolicyRules()
+    {
+        var blankTab = _policy.Evaluate(
+            new ParsedCommand("browser new tab", "browser new tab", IntentKind.BrowserNewTab),
+            _context);
+        var httpsTab = _policy.Evaluate(
+            new ParsedCommand("browser new tab", "browser new tab", IntentKind.BrowserNewTab, Target: "https://example.com"),
+            _context);
+        var ftpTab = _policy.Evaluate(
+            new ParsedCommand("browser new tab", "browser new tab", IntentKind.BrowserNewTab, Target: "ftp://example.com"),
+            _context);
+        var credTab = _policy.Evaluate(
+            new ParsedCommand("browser new tab", "browser new tab", IntentKind.BrowserNewTab, Target: "https://u:p@example.com"),
+            _context);
+        var listTabs = _policy.Evaluate(
+            new ParsedCommand("list tabs", "list tabs", IntentKind.BrowserListTabs),
+            _context);
+        var switchTab = _policy.Evaluate(
+            new ParsedCommand("switch to tab 2", "switch to tab 2", IntentKind.BrowserSwitchTab, Target: "2"),
+            _context);
+        var closeTab = _policy.Evaluate(
+            new ParsedCommand("close tab", "close tab", IntentKind.BrowserCloseTab),
+            _context);
+
+        Assert.True(blankTab.IsAllowed && !blankTab.RequiresConfirmation);
+        Assert.True(httpsTab.IsAllowed && !httpsTab.RequiresConfirmation);
+        Assert.False(ftpTab.IsAllowed);
+        Assert.False(credTab.IsAllowed);
+        Assert.True(listTabs.IsAllowed && listTabs.Risk == RiskLevel.Low);
+        Assert.True(switchTab.IsAllowed && switchTab.Risk == RiskLevel.Low);
+        Assert.True(closeTab.IsAllowed && !closeTab.RequiresConfirmation);
+    }
 }

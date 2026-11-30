@@ -21,6 +21,9 @@ public sealed class MainWindowViewModel : ObservableObject
 
     private SqliteMemoryStore? _memoryStore;
     private MemoryCommandHandler? _memoryCommands;
+    private readonly List<string> _commandHistory = new();
+    private int _historyCursor = -1;
+    private string _draftInput = string.Empty;
 
     private readonly DpapiApiKeyStore _apiKeyStore = DpapiApiKeyStore.CreateDefault();
     private readonly AuditLog _auditLog = new(AuditLog.CreateDefaultPath());
@@ -317,8 +320,13 @@ public sealed class MainWindowViewModel : ObservableObject
                 Audit("memory.interrupted_recovered", $"{incomplete.Count} interrupted task(s) were marked Interrupted at startup.");
             }
 
-            var history = await store.GetRecentHistoryAsync(3).ConfigureAwait(true);
-            foreach (var entry in history)
+            var history = await store.GetRecentHistoryAsync(25).ConfigureAwait(true);
+            for (var index = history.Count - 1; index >= 0; index--)
+            {
+                RecordSubmittedCommand(history[index].InputText);
+            }
+
+            foreach (var entry in history.Take(3))
             {
                 AddConversation($"History: '{entry.InputText}' → {entry.Status}");
             }
@@ -380,6 +388,80 @@ public sealed class MainWindowViewModel : ObservableObject
         ProgressText = message;
     }
 
+    /// <summary>
+    /// Navigates the in-session command recall ring (-1 = older / Up, +1 = newer / Down).
+    /// Returns true when <see cref="Input"/> was updated.
+    /// </summary>
+    public bool TryNavigateHistory(int direction)
+    {
+        if (_commandHistory.Count == 0)
+        {
+            return false;
+        }
+
+        if (direction < 0)
+        {
+            if (_historyCursor < 0)
+            {
+                _draftInput = Input;
+                _historyCursor = _commandHistory.Count - 1;
+            }
+            else if (_historyCursor > 0)
+            {
+                _historyCursor--;
+            }
+            else
+            {
+                return false;
+            }
+
+            Input = _commandHistory[_historyCursor];
+            return true;
+        }
+
+        if (direction > 0 && _historyCursor >= 0)
+        {
+            if (_historyCursor < _commandHistory.Count - 1)
+            {
+                _historyCursor++;
+                Input = _commandHistory[_historyCursor];
+            }
+            else
+            {
+                _historyCursor = -1;
+                Input = _draftInput;
+                _draftInput = string.Empty;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private void RecordSubmittedCommand(string text)
+    {
+        var safeText = SensitiveDataRedactor.Redact(text).Trim();
+        if (safeText.Length == 0)
+        {
+            return;
+        }
+
+        if (_commandHistory.Count == 0 ||
+            !string.Equals(_commandHistory[^1], safeText, StringComparison.Ordinal))
+        {
+            if (_commandHistory.Count >= 100)
+            {
+                _commandHistory.RemoveAt(0);
+            }
+
+            _commandHistory.Add(safeText);
+        }
+
+        _historyCursor = -1;
+        _draftInput = string.Empty;
+    }
+
     private async Task ExecuteFromInputAsync()
     {
         var text = Input.Trim();
@@ -388,6 +470,7 @@ public sealed class MainWindowViewModel : ObservableObject
             return;
         }
 
+        RecordSubmittedCommand(text);
         Input = string.Empty;
         await ExecuteTextAsync(text).ConfigureAwait(true);
     }
@@ -502,6 +585,14 @@ public sealed class MainWindowViewModel : ObservableObject
 
         await _settingsStore.SaveAsync(_settings).ConfigureAwait(true);
         WakePhrase = _settings.WakePhrase;
+        _speechSynthesizer?.Dispose();
+        _speechSynthesizer = null;
+        _speechUnavailableReported = false;
+        if (_continuousListening && IsListening)
+        {
+            _voiceSession = new VoiceSession(new WakeWordDetector(_settings.WakePhrase));
+        }
+
         AddConversation("CIPHER: Settings saved locally.");
         ProgressText = "Settings saved to the local CIPHER profile.";
     }
@@ -676,13 +767,32 @@ public sealed class MainWindowViewModel : ObservableObject
 
     private void StopListening(bool processFlushed)
     {
-        if (_voiceListener is null || !IsListening)
+        if (_voiceListener is null)
         {
+            IsListening = false;
             return;
         }
 
-        var flushed = _voiceListener.Stop();
+        var listener = _voiceListener;
+        var wasListening = IsListening;
+        _voiceListener = null;
         IsListening = false;
+
+        // Flush any pending audio and immediately dispose the recognizer/model so the
+        // native Vosk model is never kept in RAM while the microphone is closed.
+        var flushed = string.Empty;
+        try
+        {
+            if (wasListening)
+            {
+                flushed = listener.Stop();
+            }
+        }
+        finally
+        {
+            listener.Dispose();
+        }
+
         if (!IsBusy)
         {
             StatusText = "Ready";

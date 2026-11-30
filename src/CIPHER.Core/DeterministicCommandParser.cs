@@ -250,6 +250,16 @@ public sealed class DeterministicCommandParser : ICommandParser
                 confidence: 0.97);
         }
 
+        if (IsMatch(matchText, "^(?:(?:browser\\s+)?(?:list|show)\\s+(?:browser\\s+)?tabs|browser\\s+tabs)$"))
+        {
+            return Create(
+                original,
+                commandText,
+                IntentKind.BrowserListTabs,
+                summary: "List open browser tabs",
+                confidence: 0.97);
+        }
+
         match = Match(commandText, "^restore\\s+(?:from\\s+quarantine\\s+|quarantined\\s+)?(?<target>.+)$");
         if (match.Success)
         {
@@ -331,16 +341,56 @@ public sealed class DeterministicCommandParser : ICommandParser
                 confidence: 0.96);
         }
 
+        match = Match(matchText, "^(?:(?:browser\\s+)?(?:switch\\s+to|focus|activate|select)\\s+(?:browser\\s+)?tab\\s+#?(?<index>\\d+)|browser\\s+tab\\s+#?(?<index>\\d+))$");
+        if (match.Success)
+        {
+            var tabNumber = match.Groups["index"].Value;
+            return Create(
+                original,
+                commandText,
+                IntentKind.BrowserSwitchTab,
+                target: tabNumber,
+                summary: $"Switch to browser tab {tabNumber}",
+                confidence: 0.96);
+        }
+
         match = Match(commandText, "^(?:switch to|focus|activate|go to)\\s+(?:the\\s+)?(?<target>.+)$");
         if (match.Success)
         {
             var target = CleanTarget(match.Groups["target"].Value);
+            if (commandText.StartsWith("go to ", StringComparison.OrdinalIgnoreCase) &&
+                (LooksLikeUrl(target) || HasUrlScheme(target)))
+            {
+                return Create(
+                    original,
+                    commandText,
+                    IntentKind.OpenWebsite,
+                    target: target,
+                    risk: RiskLevel.Medium,
+                    summary: $"Open website {target}",
+                    confidence: 0.95);
+            }
+
             return Create(
                 original,
                 commandText,
                 IntentKind.SwitchWindow,
                 target: target,
                 summary: $"Switch to {target}",
+                confidence: 0.96);
+        }
+
+        match = Match(matchText, "^(?:browser\\s+)?close\\s+(?:the\\s+)?(?:current\\s+|active\\s+)?(?:browser\\s+)?tab(?:\\s+#?(?<index>\\d+))?$");
+        if (match.Success)
+        {
+            var tabNumber = match.Groups["index"].Success ? match.Groups["index"].Value : null;
+            return Create(
+                original,
+                commandText,
+                IntentKind.BrowserCloseTab,
+                target: tabNumber,
+                risk: RiskLevel.Medium,
+                summary: tabNumber is null ? "Close the active browser tab" : $"Close browser tab {tabNumber}",
                 confidence: 0.96);
         }
 
@@ -440,6 +490,21 @@ public sealed class DeterministicCommandParser : ICommandParser
                 risk: RiskLevel.Medium,
                 summary: $"Download via '{target}' in the browser",
                 confidence: 0.94);
+        }
+
+        match = Match(commandText, "^(?:(?:browser\\s+)?(?:open\\s+)?new\\s+(?:browser\\s+)?tab|browser\\s+new\\s+tab)(?:\\s+(?:at\\s+|for\\s+|to\\s+)?(?<url>.+))?$");
+        if (match.Success)
+        {
+            var rawUrl = match.Groups["url"].Success ? CleanTarget(match.Groups["url"].Value) : null;
+            var url = string.IsNullOrWhiteSpace(rawUrl) ? null : rawUrl;
+            return Create(
+                original,
+                commandText,
+                IntentKind.BrowserNewTab,
+                target: url,
+                risk: url is null ? RiskLevel.Low : RiskLevel.Medium,
+                summary: url is null ? "Open a new blank browser tab" : $"Open {url} in a new browser tab",
+                confidence: 0.95);
         }
 
         match = Match(commandText, "^(?:open|launch|start)\\s+(?:the\\s+)?(?<target>.+)$");
@@ -585,6 +650,20 @@ public sealed class DeterministicCommandParser : ICommandParser
         return lastDot > 0 &&
                lastDot < host.Length - 1 &&
                WebTopLevelDomains.Contains(host[(lastDot + 1)..]);
+    }
+
+    private static bool HasUrlScheme(string value)
+    {
+        var result = PathSafety.Unquote(value.Trim());
+        if (result.Contains(' '))
+        {
+            return false;
+        }
+
+        return result.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase) ||
+               result.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+               result.StartsWith("vbscript:", StringComparison.OrdinalIgnoreCase) ||
+               result.Contains("://", StringComparison.Ordinal);
     }
 
     private static bool LooksLikePath(string value)

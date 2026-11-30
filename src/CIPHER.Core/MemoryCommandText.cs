@@ -11,7 +11,8 @@ public enum MemoryCommandKind
     ListAliases,
     DefineAppPath,
     DeleteAppPath,
-    ListAppPaths
+    ListAppPaths,
+    ListHistory
 }
 
 /// <summary>A parsed memory-management command (Name/Value are empty for list commands).</summary>
@@ -46,6 +47,10 @@ public static class MemoryCommandText
 
     private static readonly Regex ListAppPathsPattern = new(
         @"^(?:list|show)\s+(?:learned\s+)?(?:apps|applications)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex ListHistoryPattern = new(
+        @"^(?:(?:list|show)\s+(?:recent\s+)?(?:command\s+)?history|recent\s+commands|command\s+history)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>Canonical lookup form: trimmed, single-spaced, lower-invariant.</summary>
@@ -106,6 +111,12 @@ public static class MemoryCommandText
         if (ListAppPathsPattern.IsMatch(text))
         {
             command = new MemoryCommand(MemoryCommandKind.ListAppPaths, string.Empty, string.Empty);
+            return true;
+        }
+
+        if (ListHistoryPattern.IsMatch(text))
+        {
+            command = new MemoryCommand(MemoryCommandKind.ListHistory, string.Empty, string.Empty);
             return true;
         }
 

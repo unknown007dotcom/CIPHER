@@ -218,4 +218,46 @@ public sealed class DeterministicCommandParserTests
         Assert.Equal(IntentKind.Unknown, command.Intent);
         Assert.NotEmpty(command.Suggestions);
     }
+
+    [Fact]
+    public void Parse_GoToDisambiguatesWebsitesFromWindows()
+    {
+        var site = _parser.Parse("go to example.com", _context);
+        var httpsSite = _parser.Parse("go to https://learn.microsoft.com/dotnet", _context);
+        var blockedScheme = _parser.Parse("go to javascript:alert(1)", _context);
+        var window = _parser.Parse("go to Notepad", _context);
+
+        Assert.Equal(IntentKind.OpenWebsite, site.Intent);
+        Assert.Equal("example.com", site.Target);
+        Assert.Equal(IntentKind.OpenWebsite, httpsSite.Intent);
+        Assert.Equal("https://learn.microsoft.com/dotnet", httpsSite.Target);
+        Assert.Equal(IntentKind.OpenWebsite, blockedScheme.Intent);
+        Assert.Equal(IntentKind.SwitchWindow, window.Intent);
+        Assert.Equal("Notepad", window.Target);
+    }
+
+    [Fact]
+    public void Parse_BrowserMultiTabCommands()
+    {
+        var list = _parser.Parse("browser list tabs", _context);
+        var listShort = _parser.Parse("list tabs", _context);
+        var blankNew = _parser.Parse("browser new tab", _context);
+        var urlNew = _parser.Parse("open new tab https://example.com/docs", _context);
+        var switchTab = _parser.Parse("switch to tab 2", _context);
+        var closeCurrent = _parser.Parse("close tab", _context);
+        var closeIndexed = _parser.Parse("browser close tab 3", _context);
+
+        Assert.Equal(IntentKind.BrowserListTabs, list.Intent);
+        Assert.Equal(IntentKind.BrowserListTabs, listShort.Intent);
+        Assert.Equal(IntentKind.BrowserNewTab, blankNew.Intent);
+        Assert.Null(blankNew.Target);
+        Assert.Equal(IntentKind.BrowserNewTab, urlNew.Intent);
+        Assert.Equal("https://example.com/docs", urlNew.Target);
+        Assert.Equal(IntentKind.BrowserSwitchTab, switchTab.Intent);
+        Assert.Equal("2", switchTab.Target);
+        Assert.Equal(IntentKind.BrowserCloseTab, closeCurrent.Intent);
+        Assert.Null(closeCurrent.Target);
+        Assert.Equal(IntentKind.BrowserCloseTab, closeIndexed.Intent);
+        Assert.Equal("3", closeIndexed.Target);
+    }
 }

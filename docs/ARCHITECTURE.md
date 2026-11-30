@@ -38,40 +38,47 @@ CIPHER.Memory (net10.0) — SqliteMemoryStore: task journal with interrupted-tas
 CIPHER.Delegation (net10.0) — opt-in OpenAI-compatible client, DPAPI key store,
   verified-artifact executor (suggestions never auto-executed)
 
-Test harnesses (net10.0): CIPHER.Tests (xUnit), CIPHER.MilestoneTest (Stages 3/4/9),
-CIPHER.BrowserTest, CIPHER.VoiceTest, CIPHER.MemoryTest, CIPHER.DelegationTest,
-CIPHER.SecurityTest — see docs/TESTING.md
+CIPHER.Installer (WiX v5, x64) — per-user offline MSI harvesting app, Vosk, eSpeak NG,
+  Chromium, and third-party license notices
+
+Test & benchmark harnesses (net10.0 / net10.0-windows): CIPHER.Tests (xUnit),
+CIPHER.MilestoneTest (Stages 3/4/9), CIPHER.BrowserTest, CIPHER.VoiceTest,
+CIPHER.MemoryTest, CIPHER.DelegationTest, CIPHER.SecurityTest, CIPHER.Benchmark — see docs/TESTING.md
 ```
 
-Only the planned Vision/OCR module and the Stage 10 installer remain unbuilt; modules are
-added only with working implementations (see `docs/IMPLEMENTATION_PLAN.md`).
+Only the optional Vision/OCR fallback module remains unbuilt; modules are added only with
+working implementations (see `docs/IMPLEMENTATION_PLAN.md`).
 
 ## Task flow
 
 ```text
 UNDERSTAND
+  MemoryCommandHandler expands user aliases (once) or handles memory commands.
   DeterministicCommandParser converts text into a ParsedCommand.
 
 OBSERVE / PLAN
-  The executor resolves the current process, window, or path state at execution time.
-  Browser and richer desktop planning will extend this step in later stages.
+  The executor resolves the current process, window, UI element, browser tab, or path state
+  at execution time, refusing ambiguous partial-name element matches.
 
 VALIDATE
-  DefaultActionPolicy blocks unknown/arbitrary/protected actions and marks high-risk actions
-  for explicit confirmation.
+  DefaultActionPolicy blocks unknown/arbitrary/protected actions (evaluating canonical
+  combined and destination paths) and marks high-risk actions for explicit confirmation.
 
 EXECUTE
-  BuiltInActionExecutor handles informational commands.
-  WindowsActionExecutor handles applications, windows, keyboard input, and files.
+  BuiltInActionExecutor handles informational and audit-verification commands.
+  WindowsActionExecutor handles applications, windows, UI Automation, input, quarantine, and files.
+  BrowserActionExecutor handles Playwright navigation, form fills, clicks, tabs, and downloads.
+  DelegationActionExecutor handles opt-in external AI prompts after exact-prompt approval.
 
 VERIFY
-  Executors set ActionResult.Verified only when they check resulting state, such as a process,
-  window focus, directory, or destination path. Text typing is reported as unverified because
-  the focused control's content is not generically readable.
+  Executors set ActionResult.Verified only when they independently observe resulting state
+  (process launch/exit, foreground focus, UI Automation editor/field read-back, toggle state,
+  browser DOM input value/URL/tab count, file/folder/quarantine existence, or saved AI artifact).
 
 REMEMBER
-  Stage 7 will persist preferences, tasks, and recovery checkpoints in SQLite. Stage 1 uses a
-  local JSON settings file only for non-sensitive preferences.
+  SqliteMemoryStore persists the redacted task journal, command history, aliases, and learned
+  app paths in SQLite WAL; JsonSettingsStore persists non-sensitive preferences; AuditLog appends
+  redacted SHA-256 hash-chained security events.
 ```
 
 ## Verification semantics

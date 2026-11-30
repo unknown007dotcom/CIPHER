@@ -35,7 +35,11 @@ public sealed class BrowserActionExecutor : IActionExecutor, IAsyncDisposable
             IntentKind.ReadWebPage or
             IntentKind.BrowserClickElement or
             IntentKind.BrowserFillField or
-            IntentKind.BrowserDownload;
+            IntentKind.BrowserDownload or
+            IntentKind.BrowserListTabs or
+            IntentKind.BrowserNewTab or
+            IntentKind.BrowserSwitchTab or
+            IntentKind.BrowserCloseTab;
     }
 
     public async Task<ActionResult> ExecuteAsync(
@@ -46,6 +50,21 @@ public sealed class BrowserActionExecutor : IActionExecutor, IAsyncDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (command.Intent == IntentKind.BrowserListTabs && _session is null)
+            {
+                return ActionResult.Ok(
+                    "No browser tabs are open.",
+                    verified: true,
+                    data: new Dictionary<string, string> { ["count"] = "0" });
+            }
+
+            if (command.Intent is IntentKind.BrowserSwitchTab or IntentKind.BrowserCloseTab && _session is null)
+            {
+                return ActionResult.Fail(
+                    "No browser tabs are open yet. Open a website first.",
+                    "NO_PAGE_OPEN");
+            }
+
             var session = GetSession();
             return command.Intent switch
             {
@@ -54,6 +73,10 @@ public sealed class BrowserActionExecutor : IActionExecutor, IAsyncDisposable
                 IntentKind.BrowserClickElement => await ClickAsync(session, command, cancellationToken).ConfigureAwait(false),
                 IntentKind.BrowserFillField => await FillAsync(session, command, cancellationToken).ConfigureAwait(false),
                 IntentKind.BrowserDownload => await DownloadAsync(session, command, cancellationToken).ConfigureAwait(false),
+                IntentKind.BrowserListTabs => await ListTabsAsync(session, cancellationToken).ConfigureAwait(false),
+                IntentKind.BrowserNewTab => await NewTabAsync(session, command, cancellationToken).ConfigureAwait(false),
+                IntentKind.BrowserSwitchTab => await SwitchTabAsync(session, command, cancellationToken).ConfigureAwait(false),
+                IntentKind.BrowserCloseTab => await CloseTabAsync(session, command, cancellationToken).ConfigureAwait(false),
                 _ => ActionResult.Fail($"The browser executor does not handle '{command.Intent}'.", "UNSUPPORTED_INTENT")
             };
         }
@@ -266,13 +289,173 @@ public sealed class BrowserActionExecutor : IActionExecutor, IAsyncDisposable
             });
     }
 
+    private static async Task<ActionResult> ListTabsAsync(
+        CipherBrowserSession session,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var tabs = await session.ListTabsAsync().ConfigureAwait(false);
+        if (tabs.Count == 0)
+        {
+            return ActionResult.Ok(
+                "No browser tabs are open.",
+                verified: true,
+                data: new Dictionary<string, string> { ["count"] = "0" });
+        }
+
+        var lines = tabs.Select(tab =>
+        {
+            var title = string.IsNullOrWhiteSpace(tab.Title) ? "(untitled)" : tab.Title;
+            var activeMarker = tab.IsActive ? " [active]" : string.Empty;
+            return $"Tab {tab.Index + 1}: {title} ({tab.Url}){activeMarker}";
+        });
+
+        return ActionResult.Ok(
+            $"{tabs.Count} browser tab(s) open: {string.Join("; ", lines)}",
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["count"] = tabs.Count.ToString(),
+                ["tabs"] = string.Join(Environment.NewLine, lines)
+            });
+    }
+
+    private static async Task<ActionResult> NewTabAsync(
+        CipherBrowserSession session,
+        ParsedCommand command,
+        CancellationToken cancellationToken)
+    {
+        var normalizedUrl = string.IsNullOrWhiteSpace(command.Target)
+            ? null
+            : BrowserUrl.Normalize(command.Target);
+
+        await session.NewTabAsync(normalizedUrl, cancellationToken).ConfigureAwait(false);
+        var tabs = await session.ListTabsAsync().ConfigureAwait(false);
+        var tabNumber = tabs.Count;
+
+        if (normalizedUrl is null)
+        {
+            return ActionResult.Ok(
+                $"Opened a new blank browser tab (Tab {tabNumber}).",
+                verified: tabNumber > 0,
+                data: new Dictionary<string, string> { ["tabCount"] = tabNumber.ToString() });
+        }
+
+        var title = await session.GetTitleAsync(cancellationToken).ConfigureAwait(false);
+        var currentUrl = session.CurrentUrl ?? normalizedUrl;
+        var verified = currentUrl.StartsWith(normalizedUrl, StringComparison.OrdinalIgnoreCase) ||
+                       Uri.TryCreate(currentUrl, UriKind.Absolute, out var current) &&
+                       Uri.TryCreate(normalizedUrl, UriKind.Absolute, out var requested) &&
+                       string.Equals(current.Host, requested.Host, StringComparison.OrdinalIgnoreCase);
+
+        return ActionResult.Ok(
+            $"Opened {currentUrl} in new Tab {tabNumber} (title: {title}).",
+            verified: verified,
+            data: new Dictionary<string, string>
+            {
+                ["tabNumber"] = tabNumber.ToString(),
+                ["tabCount"] = tabs.Count.ToString(),
+                ["url"] = currentUrl,
+                ["title"] = title
+            });
+    }
+
+    private static async Task<ActionResult> SwitchTabAsync(
+        CipherBrowserSession session,
+        ParsedCommand command,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(command.Target) ||
+            !int.TryParse(command.Target.Trim(), out var tabNumber) ||
+            tabNumber < 1)
+        {
+            return ActionResult.Fail(
+                "Specify a positive tab number, such as 'switch to tab 1'.",
+                "INVALID_TAB_INDEX");
+        }
+
+        var tabs = await session.ListTabsAsync().ConfigureAwait(false);
+        if (tabs.Count == 0)
+        {
+            return ActionResult.Fail(
+                "No browser tabs are open yet. Open a website first.",
+                "NO_PAGE_OPEN");
+        }
+
+        if (tabNumber > tabs.Count)
+        {
+            return ActionResult.Fail(
+                $"Tab {tabNumber} does not exist; only {tabs.Count} tab(s) are open.",
+                "TAB_OUT_OF_RANGE");
+        }
+
+        await session.SwitchToTabAsync(tabNumber - 1, cancellationToken).ConfigureAwait(false);
+        var title = await session.GetTitleAsync(cancellationToken).ConfigureAwait(false);
+        var currentUrl = session.CurrentUrl ?? string.Empty;
+
+        return ActionResult.Ok(
+            $"Switched to Tab {tabNumber}: {title} ({currentUrl}).",
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["tabNumber"] = tabNumber.ToString(),
+                ["title"] = title,
+                ["url"] = currentUrl
+            });
+    }
+
+    private static async Task<ActionResult> CloseTabAsync(
+        CipherBrowserSession session,
+        ParsedCommand command,
+        CancellationToken cancellationToken)
+    {
+        var tabs = await session.ListTabsAsync().ConfigureAwait(false);
+        if (tabs.Count == 0)
+        {
+            return ActionResult.Fail("No browser tabs are open.", "NO_PAGE_OPEN");
+        }
+
+        int? zeroBasedIndex = null;
+        if (!string.IsNullOrWhiteSpace(command.Target))
+        {
+            if (!int.TryParse(command.Target.Trim(), out var tabNumber) || tabNumber < 1)
+            {
+                return ActionResult.Fail(
+                    "Specify a positive tab number, such as 'close tab 2'.",
+                    "INVALID_TAB_INDEX");
+            }
+
+            if (tabNumber > tabs.Count)
+            {
+                return ActionResult.Fail(
+                    $"Tab {tabNumber} does not exist; only {tabs.Count} tab(s) are open.",
+                    "TAB_OUT_OF_RANGE");
+            }
+
+            zeroBasedIndex = tabNumber - 1;
+        }
+
+        var outcome = await session.CloseTabAsync(zeroBasedIndex, cancellationToken).ConfigureAwait(false);
+        var tabsAfter = await session.ListTabsAsync().ConfigureAwait(false);
+        var verified = tabsAfter.Count == tabs.Count - 1;
+
+        return ActionResult.Ok(
+            $"Closed Tab {outcome.ClosedIndex + 1} ({outcome.ClosedUrl}). {outcome.RemainingTabs} tab(s) remaining.",
+            verified: verified,
+            data: new Dictionary<string, string>
+            {
+                ["closedTabNumber"] = (outcome.ClosedIndex + 1).ToString(),
+                ["remainingTabs"] = outcome.RemainingTabs.ToString()
+            });
+    }
+
     private static string DescribePlaywrightError(PlaywrightException exception)
     {
         if (exception.Message.Contains("Executable doesn't exist", StringComparison.OrdinalIgnoreCase) ||
             exception.Message.Contains("Failed to launch", StringComparison.OrdinalIgnoreCase))
         {
-            return "The browser engine is not installed for CIPHER yet. " +
-                   "Run the Playwright Chromium install step from the development setup (the offline installer will bundle it in Stage 10). " +
+            return "The browser engine is not installed for CIPHER in this layout. " +
+                   "Install from CIPHER.msi (which bundles Chromium) or run the Playwright Chromium install step in a developer checkout. " +
                    $"Details: {exception.Message}";
         }
 

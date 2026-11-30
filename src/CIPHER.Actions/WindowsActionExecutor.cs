@@ -338,6 +338,21 @@ public sealed class WindowsActionExecutor : IActionExecutor
             return ActionResult.Fail("No text was specified.", "TEXT_NOT_SPECIFIED");
         }
 
+        try
+        {
+            var focused = AutomationElement.FocusedElement;
+            if (focused is not null && focused.Current.IsPassword)
+            {
+                return ActionResult.Fail(
+                    "The currently focused control is a password field. CIPHER does not type into password fields; enter the value yourself.",
+                    "CREDENTIAL_FIELD");
+            }
+        }
+        catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException)
+        {
+            // Focused-element metadata may be unavailable on some controls; proceed normally.
+        }
+
         var foregroundBefore = _windowService.GetForegroundElement();
         var textBefore = foregroundBefore is null ? null : _textControlService.ReadWindowText(foregroundBefore);
 
@@ -465,7 +480,16 @@ public sealed class WindowsActionExecutor : IActionExecutor
             return scopeError!;
         }
 
-        var match = _uiElementService.FindElement(scope, command.Target);
+        var search = _uiElementService.SearchElement(scope, command.Target);
+        if (search.Status == UiElementService.ElementSearchStatus.Ambiguous)
+        {
+            var candidates = string.Join(", ", search.AmbiguousCandidates.Take(5).Select(name => $"'{name}'"));
+            return ActionResult.Fail(
+                $"Multiple controls in '{scope.Current.Name}' match '{command.Target}': {candidates}. Specify the exact control name.",
+                "ELEMENT_AMBIGUOUS");
+        }
+
+        var match = search.Match;
         if (match is null)
         {
             return ActionResult.Fail(
@@ -528,7 +552,16 @@ public sealed class WindowsActionExecutor : IActionExecutor
             return scopeError!;
         }
 
-        var match = _uiElementService.FindElement(scope, command.Target, preferTextEntry: true);
+        var search = _uiElementService.SearchElement(scope, command.Target, preferTextEntry: true);
+        if (search.Status == UiElementService.ElementSearchStatus.Ambiguous)
+        {
+            var candidates = string.Join(", ", search.AmbiguousCandidates.Take(5).Select(name => $"'{name}'"));
+            return ActionResult.Fail(
+                $"Multiple fields in '{scope.Current.Name}' match '{command.Target}': {candidates}. Specify the exact field name.",
+                "ELEMENT_AMBIGUOUS");
+        }
+
+        var match = search.Match;
         if (match is null)
         {
             return ActionResult.Fail(
@@ -679,10 +712,15 @@ public sealed class WindowsActionExecutor : IActionExecutor
             return ActionResult.Fail("No folder path was specified.", "PATH_NOT_SPECIFIED");
         }
 
-        var path = NormalizePath(command.Target, context);
-        if (!string.IsNullOrWhiteSpace(command.Argument))
+        var path = PathSafety.ResolveCreateTargetPath(command.Target, command.Argument, context.WorkingDirectory);
+        if (string.IsNullOrWhiteSpace(path))
         {
-            path = Path.Combine(path, PathSafety.Unquote(command.Argument));
+            return ActionResult.Fail("No folder path was specified.", "PATH_NOT_SPECIFIED");
+        }
+
+        if (PathSafety.IsProtectedPath(path, out var protectedReason, context.WorkingDirectory))
+        {
+            return ActionResult.Fail(protectedReason, "PATH_PROTECTED");
         }
 
         Directory.CreateDirectory(path);
@@ -700,6 +738,11 @@ public sealed class WindowsActionExecutor : IActionExecutor
         }
 
         var path = NormalizePath(command.Target, context);
+        if (PathSafety.IsProtectedPath(path, out var protectedReason, context.WorkingDirectory))
+        {
+            return ActionResult.Fail(protectedReason, "PATH_PROTECTED");
+        }
+
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrWhiteSpace(directory))
         {
@@ -770,6 +813,11 @@ public sealed class WindowsActionExecutor : IActionExecutor
         }
 
         var source = NormalizePath(command.Target, context);
+        if (PathSafety.IsProtectedPath(source, out var protectedReason, context.WorkingDirectory))
+        {
+            return ActionResult.Fail(protectedReason, "PATH_PROTECTED");
+        }
+
         if (!File.Exists(source) && !Directory.Exists(source))
         {
             return ActionResult.Fail($"The path '{source}' does not exist.", "PATH_NOT_FOUND");
@@ -936,12 +984,29 @@ public sealed class WindowsActionExecutor : IActionExecutor
         }
 
         var source = NormalizePath(command.Target, context);
+        if (PathSafety.IsProtectedPath(source, out var sourceProtectedReason, context.WorkingDirectory))
+        {
+            return ActionResult.Fail(sourceProtectedReason, "PATH_PROTECTED");
+        }
+
         if (!File.Exists(source) && !Directory.Exists(source))
         {
             return ActionResult.Fail($"The source path '{source}' does not exist.", "PATH_NOT_FOUND");
         }
 
-        var destination = ResolveDestination(source, command.SecondaryTarget, context);
+        var destination = PathSafety.ResolveDestinationPath(source, command.SecondaryTarget, context.WorkingDirectory)!;
+        if (PathSafety.IsProtectedPath(destination, out var destProtectedReason, context.WorkingDirectory))
+        {
+            return ActionResult.Fail(destProtectedReason, "PATH_PROTECTED");
+        }
+
+        if (Directory.Exists(source) && PathSafety.IsStrictDescendant(destination, source))
+        {
+            return ActionResult.Fail(
+                "A folder cannot be moved or renamed into one of its own subfolders.",
+                "DESTINATION_INSIDE_SOURCE");
+        }
+
         if (File.Exists(destination) || Directory.Exists(destination))
         {
             return ActionResult.Fail($"The destination '{destination}' already exists. CIPHER did not overwrite it.", "DESTINATION_EXISTS");
@@ -989,7 +1054,19 @@ public sealed class WindowsActionExecutor : IActionExecutor
             return ActionResult.Fail($"The source path '{source}' does not exist.", "PATH_NOT_FOUND");
         }
 
-        var destination = ResolveDestination(source, command.SecondaryTarget, context);
+        var destination = PathSafety.ResolveDestinationPath(source, command.SecondaryTarget, context.WorkingDirectory)!;
+        if (PathSafety.IsProtectedPath(destination, out var destProtectedReason, context.WorkingDirectory))
+        {
+            return ActionResult.Fail(destProtectedReason, "PATH_PROTECTED");
+        }
+
+        if (Directory.Exists(source) && PathSafety.IsStrictDescendant(destination, source))
+        {
+            return ActionResult.Fail(
+                "A folder cannot be copied into one of its own subfolders.",
+                "DESTINATION_INSIDE_SOURCE");
+        }
+
         if (File.Exists(destination) || Directory.Exists(destination))
         {
             return ActionResult.Fail($"The destination '{destination}' already exists. CIPHER did not overwrite it.", "DESTINATION_EXISTS");
@@ -1018,31 +1095,6 @@ public sealed class WindowsActionExecutor : IActionExecutor
                 ["source"] = source,
                 ["destination"] = destination
             });
-    }
-
-    private static string ResolveDestination(string source, string destinationText, CommandContext context)
-    {
-        var unquoted = PathSafety.Unquote(destinationText);
-        string destination;
-
-        if (!Path.IsPathFullyQualified(unquoted) &&
-            string.IsNullOrEmpty(Path.GetDirectoryName(unquoted)))
-        {
-            var sourceDirectory = Path.GetDirectoryName(source) ?? context.WorkingDirectory;
-            destination = Path.Combine(sourceDirectory, unquoted);
-        }
-        else
-        {
-            destination = NormalizePath(unquoted, context);
-        }
-
-        if (Directory.Exists(destination))
-        {
-            var sourceName = Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            destination = Path.Combine(destination, sourceName);
-        }
-
-        return destination;
     }
 
     private static void CopyDirectory(string source, string destination, CancellationToken cancellationToken)

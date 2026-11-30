@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace CIPHER.Core;
 
 /// <summary>Fail-closed policy for deterministic commands.</summary>
@@ -32,7 +34,7 @@ public sealed class DefaultActionPolicy : IActionPolicy
                     "Arbitrary shell execution is disabled in CIPHER v1. Use a structured command instead.");
 
             case IntentKind.DeletePath:
-                if (PathSafety.IsProtectedPath(command.Target, out var deleteReason))
+                if (PathSafety.IsProtectedPath(command.Target, out var deleteReason, context.WorkingDirectory))
                 {
                     return Block(RiskLevel.Critical, deleteReason);
                 }
@@ -44,14 +46,23 @@ public sealed class DefaultActionPolicy : IActionPolicy
 
             case IntentKind.MovePath:
             case IntentKind.RenamePath:
-                if (PathSafety.IsProtectedPath(command.Target, out var sourceReason))
+                if (PathSafety.IsProtectedPath(command.Target, out var sourceReason, context.WorkingDirectory))
                 {
                     return Block(RiskLevel.High, sourceReason);
                 }
 
-                if (PathSafety.IsProtectedPath(command.SecondaryTarget, out var destinationReason))
+                var moveDestination = PathSafety.ResolveDestinationPath(
+                    command.Target,
+                    command.SecondaryTarget,
+                    context.WorkingDirectory);
+                if (PathSafety.IsProtectedPath(moveDestination, out var destinationReason, context.WorkingDirectory))
                 {
                     return Block(RiskLevel.High, destinationReason);
+                }
+
+                if (IsSelfSubdirectoryOperation(command.Target, moveDestination, context.WorkingDirectory))
+                {
+                    return Block(RiskLevel.High, "A folder cannot be moved or renamed into one of its own subfolders.");
                 }
 
                 return Allow(
@@ -60,16 +71,34 @@ public sealed class DefaultActionPolicy : IActionPolicy
                     "Moving or renaming data requires explicit confirmation.");
 
             case IntentKind.CopyPath:
-                if (PathSafety.IsProtectedPath(command.SecondaryTarget, out var copyReason))
+                if (string.IsNullOrWhiteSpace(command.Target))
+                {
+                    return Block(RiskLevel.Medium, "No source path was supplied.");
+                }
+
+                var copyDestination = PathSafety.ResolveDestinationPath(
+                    command.Target,
+                    command.SecondaryTarget,
+                    context.WorkingDirectory);
+                if (PathSafety.IsProtectedPath(copyDestination, out var copyReason, context.WorkingDirectory))
                 {
                     return Block(RiskLevel.Medium, copyReason);
+                }
+
+                if (IsSelfSubdirectoryOperation(command.Target, copyDestination, context.WorkingDirectory))
+                {
+                    return Block(RiskLevel.Medium, "A folder cannot be copied into one of its own subfolders.");
                 }
 
                 return Allow(RiskLevel.Medium, false, "Copying creates new data but does not alter the source.");
 
             case IntentKind.CreateFolder:
             case IntentKind.CreateFile:
-                if (PathSafety.IsProtectedPath(command.Target, out var createReason))
+                var createTarget = PathSafety.ResolveCreateTargetPath(
+                    command.Target,
+                    command.Argument,
+                    context.WorkingDirectory);
+                if (PathSafety.IsProtectedPath(createTarget, out var createReason, context.WorkingDirectory))
                 {
                     return Block(RiskLevel.Medium, createReason);
                 }
@@ -168,6 +197,34 @@ public sealed class DefaultActionPolicy : IActionPolicy
 
                 return Allow(RiskLevel.Medium, false, "Opening a web page in the user's browser session is permitted.");
 
+            case IntentKind.BrowserNewTab:
+                if (!string.IsNullOrWhiteSpace(command.Target))
+                {
+                    if (HasBlockedWebScheme(command.Target))
+                    {
+                        return Block(
+                            RiskLevel.High,
+                            "Only http and https websites can be opened. Local files, scripts, and other schemes are not opened in the browser.");
+                    }
+
+                    if (UrlContainsCredentials(command.Target))
+                    {
+                        return Block(
+                            RiskLevel.High,
+                            "URLs containing embedded credentials are not opened. Sign in through the website itself.");
+                    }
+
+                    return Allow(RiskLevel.Medium, false, "Opening a web page in a new browser tab is permitted.");
+                }
+
+                return Allow(RiskLevel.Low, false, "Opening a blank browser tab is permitted.");
+
+            case IntentKind.BrowserCloseTab:
+                return Allow(
+                    RiskLevel.Medium,
+                    false,
+                    "Closing a CIPHER-managed browser tab is permitted.");
+
             case IntentKind.BrowserClickElement:
                 if (IsDangerousElementName(command.Target))
                 {
@@ -211,6 +268,8 @@ public sealed class DefaultActionPolicy : IActionPolicy
 
             case IntentKind.SwitchWindow:
             case IntentKind.ReadWebPage:
+            case IntentKind.BrowserListTabs:
+            case IntentKind.BrowserSwitchTab:
             case IntentKind.ReadWindowText:
             case IntentKind.VerifyWindowText:
             case IntentKind.ListDirectory:
@@ -227,38 +286,139 @@ public sealed class DefaultActionPolicy : IActionPolicy
         }
     }
 
-    private static readonly string[] DangerousElementWords =
+    private static readonly string[][] DangerousElementTokenSequences = new[]
     {
         "delete", "erase", "format", "uninstall", "shutdown", "shut down", "restart",
         "reboot", "pay", "purchase", "buy", "reset", "publish", "send", "remove"
-    };
+    }.Select(TokenizeIdentifierWords).ToArray();
 
-    private static readonly string[] CredentialFieldWords =
+    private static readonly string[][] CredentialFieldTokenSequences = new[]
     {
-        "password", "pin", "passcode", "secret", "cvv", "cvc", "card number",
-        "credit card", "debit card", "one-time code", "otp"
-    };
+        "password", "passwd", "pwd", "passphrase", "pin", "passcode", "secret",
+        "cvv", "cvc", "card number", "credit card", "debit card", "one-time code",
+        "otp", "ssn"
+    }.Select(TokenizeIdentifierWords).ToArray();
 
     private static bool IsDangerousElementName(string? name)
     {
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            return false;
-        }
-
-        var normalized = $" {name.Trim().ToLowerInvariant()} ";
-        return DangerousElementWords.Any(word => normalized.Contains($" {word} ", StringComparison.Ordinal));
+        return MatchesAnyTokenSequence(name, DangerousElementTokenSequences);
     }
 
     private static bool IsCredentialFieldName(string? name)
     {
+        return MatchesAnyTokenSequence(name, CredentialFieldTokenSequences);
+    }
+
+    private static bool MatchesAnyTokenSequence(string? name, string[][] sequences)
+    {
         if (string.IsNullOrWhiteSpace(name))
         {
             return false;
         }
 
-        var normalized = name.Trim().ToLowerInvariant();
-        return CredentialFieldWords.Any(word => normalized.Contains(word, StringComparison.Ordinal));
+        var tokens = TokenizeIdentifierWords(name);
+        if (tokens.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var sequence in sequences)
+        {
+            if (sequence.Length == 0 || sequence.Length > tokens.Length)
+            {
+                continue;
+            }
+
+            for (var start = 0; start <= tokens.Length - sequence.Length; start++)
+            {
+                var allMatch = true;
+                for (var offset = 0; offset < sequence.Length; offset++)
+                {
+                    if (!string.Equals(tokens[start + offset], sequence[offset], StringComparison.Ordinal))
+                    {
+                        allMatch = false;
+                        break;
+                    }
+                }
+
+                if (allMatch)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Splits labels, CSS selectors, snake_case, kebab-case, and camelCase/PascalCase
+    /// identifiers into lowercase word tokens so "PIN", "userPin", "pin_code", and
+    /// "PIN2" match "pin" without false-blocking innocent words like "Shipping".
+    /// </summary>
+    internal static string[] TokenizeIdentifierWords(string value)
+    {
+        var tokens = new List<string>();
+        var current = new StringBuilder();
+
+        for (var i = 0; i < value.Length; i++)
+        {
+            var ch = value[i];
+            if (!char.IsLetterOrDigit(ch))
+            {
+                FlushToken(tokens, current);
+                continue;
+            }
+
+            if (current.Length > 0)
+            {
+                var prev = value[i - 1];
+                var lowerToUpper = char.IsLower(prev) && char.IsUpper(ch);
+                var acronymToWord = char.IsUpper(prev) &&
+                                    char.IsUpper(ch) &&
+                                    i + 1 < value.Length &&
+                                    char.IsLower(value[i + 1]);
+                var letterDigitBoundary = char.IsLetter(prev) != char.IsLetter(ch);
+
+                if (lowerToUpper || acronymToWord || letterDigitBoundary)
+                {
+                    FlushToken(tokens, current);
+                }
+            }
+
+            current.Append(char.ToLowerInvariant(ch));
+        }
+
+        FlushToken(tokens, current);
+        return tokens.ToArray();
+    }
+
+    private static void FlushToken(List<string> tokens, StringBuilder current)
+    {
+        if (current.Length > 0)
+        {
+            tokens.Add(current.ToString());
+            current.Clear();
+        }
+    }
+
+    private static bool IsSelfSubdirectoryOperation(string? source, string? destination, string workingDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(destination))
+        {
+            return false;
+        }
+
+        try
+        {
+            var normalizedSource = PathSafety.NormalizePath(source, workingDirectory);
+            var normalizedDestination = PathSafety.NormalizePath(destination, workingDirectory);
+            return PathSafety.IsStrictDescendant(normalizedDestination, normalizedSource);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
     }
 
     private static bool HasBlockedWebScheme(string? target)
