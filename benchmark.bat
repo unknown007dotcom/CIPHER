@@ -22,7 +22,7 @@ if not exist "%ROOT%artifacts" mkdir "%ROOT%artifacts" >nul 2>&1
 set "LOG=%ROOT%logs\benchmark-%CONFIG%.log"
 set "MD_OUT=%ROOT%artifacts\benchmark-report.md"
 set "JSON_OUT=%ROOT%artifacts\benchmark-report.json"
-set "APP_EXE=%ROOT%src\CIPHER.App\bin\%CONFIG%\net10.0-windows\win-x64\CIPHER.exe"
+set "APP_EXE=%ROOT%src\CIPHER.App\bin\%CONFIG%\net10.0-windows10.0.19041.0\win-x64\CIPHER.exe"
 set "MSI_FILE=%ROOT%artifacts\CIPHER.msi"
 
 echo [CIPHER] Building CIPHER.Benchmark (%CONFIG%)...

@@ -246,6 +246,37 @@ public sealed class DefaultActionPolicy : IActionPolicy
 
                 return Allow(RiskLevel.Medium, false, "The user explicitly requested filling a browser field.");
 
+            case IntentKind.BrowserUploadFile:
+                if (string.IsNullOrWhiteSpace(command.Argument))
+                {
+                    return Block(RiskLevel.High, "No local file path was supplied for upload.");
+                }
+
+                if (IsCipherSecretOrAuditFile(command.Argument, context.WorkingDirectory))
+                {
+                    return Block(
+                        RiskLevel.Critical,
+                        "CIPHER internal secret and audit files can never be uploaded to websites.");
+                }
+
+                return Allow(
+                    RiskLevel.High,
+                    requiresConfirmation: true,
+                    "Uploading a local file sends its contents to the current website and always requires explicit per-file approval.");
+
+            case IntentKind.ReadImageText:
+                if (string.IsNullOrWhiteSpace(command.Target))
+                {
+                    return Block(RiskLevel.Low, "No image file path was supplied.");
+                }
+
+                if (IsCipherSecretOrAuditFile(command.Target, context.WorkingDirectory))
+                {
+                    return Block(RiskLevel.Critical, "CIPHER secret files cannot be read through OCR commands.");
+                }
+
+                return Allow(RiskLevel.Low, false, "Offline OCR on a local image file is a read-only local operation.");
+
             case IntentKind.BrowserDownload:
                 return Allow(
                     RiskLevel.Medium,
@@ -271,6 +302,7 @@ public sealed class DefaultActionPolicy : IActionPolicy
             case IntentKind.BrowserListTabs:
             case IntentKind.BrowserSwitchTab:
             case IntentKind.ReadWindowText:
+            case IntentKind.OcrWindowText:
             case IntentKind.VerifyWindowText:
             case IntentKind.ListDirectory:
             case IntentKind.ListQuarantine:
@@ -418,6 +450,27 @@ public sealed class DefaultActionPolicy : IActionPolicy
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return false;
+        }
+    }
+
+    private static bool IsCipherSecretOrAuditFile(string path, string workingDirectory)
+    {
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(localAppData))
+        {
+            return false;
+        }
+
+        try
+        {
+            var fullPath = PathSafety.NormalizePath(path, workingDirectory);
+            var cipherRoot = Path.Combine(localAppData, "CIPHER");
+            return PathSafety.IsSameOrDescendant(fullPath, Path.Combine(cipherRoot, "secrets")) ||
+                   PathSafety.IsSameOrDescendant(fullPath, Path.Combine(cipherRoot, "logs"));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return true;
         }
     }
 

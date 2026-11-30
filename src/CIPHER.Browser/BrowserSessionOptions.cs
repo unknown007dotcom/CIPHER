@@ -66,6 +66,14 @@ public sealed record BrowserFillOutcome(string Target, string Value, string? Rea
         string.Equals(ReadBack, Value, StringComparison.Ordinal);
 }
 
+/// <summary>Outcome of attaching a local file to a browser file input.</summary>
+public sealed record BrowserUploadOutcome(string Target, string FilePath, string? AttachedFileName)
+{
+    public bool Verified =>
+        AttachedFileName is not null &&
+        string.Equals(AttachedFileName, Path.GetFileName(FilePath), StringComparison.OrdinalIgnoreCase);
+}
+
 /// <summary>URL normalization shared by commands and the session.</summary>
 public static class BrowserUrl
 {

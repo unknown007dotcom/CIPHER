@@ -409,4 +409,83 @@ public sealed class DefaultActionPolicyTests
         Assert.True(switchTab.IsAllowed && switchTab.Risk == RiskLevel.Low);
         Assert.True(closeTab.IsAllowed && !closeTab.RequiresConfirmation);
     }
+
+    [Fact]
+    public void BrowserUploadFile_AlwaysRequiresConfirmation_AndBlocksSystemOrSecretFiles()
+    {
+        var ordinaryUpload = _policy.Evaluate(
+            new ParsedCommand(
+                "browser upload",
+                "browser upload",
+                IntentKind.BrowserUploadFile,
+                Target: "Resume file",
+                Argument: "C:\\Users\\Public\\resume.pdf"),
+            _context);
+        Assert.True(ordinaryUpload.IsAllowed);
+        Assert.True(ordinaryUpload.RequiresConfirmation);
+        Assert.Equal(RiskLevel.High, ordinaryUpload.Risk);
+
+        var windowsFile = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            "System32\\drivers\\etc\\hosts");
+        var systemUpload = _policy.Evaluate(
+            new ParsedCommand(
+                "browser upload",
+                "browser upload",
+                IntentKind.BrowserUploadFile,
+                Target: "Attachment",
+                Argument: windowsFile),
+            _context);
+        Assert.False(systemUpload.IsAllowed);
+
+        var cipherSecret = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "CIPHER",
+            "ai-api-key.dpapi");
+        var secretUpload = _policy.Evaluate(
+            new ParsedCommand(
+                "browser upload",
+                "browser upload",
+                IntentKind.BrowserUploadFile,
+                Target: "Attachment",
+                Argument: cipherSecret),
+            _context);
+        Assert.False(secretUpload.IsAllowed);
+
+        var credentialTargetUpload = _policy.Evaluate(
+            new ParsedCommand(
+                "browser upload",
+                "browser upload",
+                IntentKind.BrowserUploadFile,
+                Target: "Password file",
+                Argument: "C:\\Users\\Public\\doc.txt"),
+            _context);
+        Assert.False(credentialTargetUpload.IsAllowed);
+    }
+
+    [Fact]
+    public void OfflineOcrIntents_AllowOrdinaryTargets_AndBlockSecretAuditFiles()
+    {
+        var imageOcr = _policy.Evaluate(
+            new ParsedCommand("ocr", "ocr", IntentKind.ReadImageText, Target: "C:\\Users\\Public\\slide.png"),
+            _context);
+        Assert.True(imageOcr.IsAllowed);
+        Assert.False(imageOcr.RequiresConfirmation);
+        Assert.Equal(RiskLevel.Low, imageOcr.Risk);
+
+        var windowOcr = _policy.Evaluate(
+            new ParsedCommand("ocr window", "ocr window", IntentKind.OcrWindowText, Target: "Calculator"),
+            _context);
+        Assert.True(windowOcr.IsAllowed);
+        Assert.False(windowOcr.RequiresConfirmation);
+
+        var auditLogPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "CIPHER",
+            "audit.log");
+        var blockedOcr = _policy.Evaluate(
+            new ParsedCommand("ocr", "ocr", IntentKind.ReadImageText, Target: auditLogPath),
+            _context);
+        Assert.False(blockedOcr.IsAllowed);
+    }
 }

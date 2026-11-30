@@ -104,6 +104,32 @@ internal static class Program
                 Require(_requestCount == 2, $"Unexpected endpoint call (count={_requestCount}).");
                 return "fail-closed before HTTP";
             }).ConfigureAwait(false);
+
+            // 5) Multi-step COMMAND plan surfaces as a reviewable `workflow:` string and runs deterministically on approval.
+            await RunStepAsync("Multi-step COMMAND plan formats as workflow and executes on review", async () =>
+            {
+                var approvedEngine = new TaskEngine(
+                    new DeterministicCommandParser(),
+                    new DefaultActionPolicy(),
+                    new IActionExecutor[] { new BuiltInActionExecutor(), executor },
+                    new StaticConfirmationService(true));
+                var delegated = await approvedEngine
+                    .ExecuteTextAsync("ask ai please suggest a multi-step plan", CommandContext.Current, CancellationToken.None)
+                    .ConfigureAwait(false);
+                Require(delegated.Status == CipherTaskStatus.Succeeded, $"Expected Succeeded, got {delegated.Status}.");
+                var suggested = delegated.ActionResult?.Data is { } d && d.TryGetValue("suggestedCommand", out var cmd)
+                    ? cmd
+                    : string.Empty;
+                Require(
+                    suggested == "workflow: what time is it ; what is the date",
+                    $"Unexpected suggestedCommand: '{suggested}'");
+                Require(WorkflowSyntax.TryParseSteps(suggested, out var steps) && steps.Count == 2, "Expected 2 workflow steps.");
+                var wfOutcome = await new WorkflowRunner(approvedEngine)
+                    .ExecuteAsync(steps, CommandContext.Current, CancellationToken.None)
+                    .ConfigureAwait(false);
+                Require(wfOutcome.Status == CipherTaskStatus.Succeeded && wfOutcome.CompletedSteps.Count == 2, "Workflow execution failed.");
+                return $"suggested='{suggested}' -> 2/2 steps verified";
+            }).ConfigureAwait(false);
         }
         finally
         {
@@ -206,9 +232,11 @@ internal static class Program
 
                 // Discriminate on the harness's user phrasing only — the system prompt
                 // itself contains the word "suggested", which must not trigger this branch.
-                var content = requestBody.Contains("suggest a command", StringComparison.OrdinalIgnoreCase)
-                    ? "Here is a command you can run.\nCOMMAND: what time is it"
-                    : CannedAnswer;
+                var content = requestBody.Contains("suggest a multi-step plan", StringComparison.OrdinalIgnoreCase)
+                    ? "Here is a two-step workflow.\nCOMMAND: what time is it\nCOMMAND: what is the date"
+                    : requestBody.Contains("suggest a command", StringComparison.OrdinalIgnoreCase)
+                        ? "Here is a command you can run.\nCOMMAND: what time is it"
+                        : CannedAnswer;
                 var payload = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":" +
                               System.Text.Json.JsonSerializer.Serialize(content) + "}}]}";
                 var buffer = Encoding.UTF8.GetBytes(payload);

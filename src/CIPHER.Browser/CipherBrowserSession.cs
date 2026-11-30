@@ -118,6 +118,32 @@ public sealed class CipherBrowserSession : IAsyncDisposable
         return new BrowserFillOutcome(target, value, readBack);
     }
 
+    public async Task<BrowserUploadOutcome> UploadFileAsync(
+        string target,
+        string filePath,
+        CancellationToken cancellationToken = default)
+    {
+        var page = await RequirePageAsync(cancellationToken).ConfigureAwait(false);
+        var locator = await ResolveFileInputAsync(page, target).ConfigureAwait(false)
+                      ?? throw new BrowserElementNotFoundException(target);
+
+        await locator.SetInputFilesAsync(filePath).ConfigureAwait(false);
+
+        string? attachedName;
+        try
+        {
+            attachedName = await locator
+                .EvaluateAsync<string?>("el => el.files && el.files.length > 0 ? el.files[0].name : null")
+                .ConfigureAwait(false);
+        }
+        catch (PlaywrightException)
+        {
+            attachedName = null;
+        }
+
+        return new BrowserUploadOutcome(target, filePath, attachedName);
+    }
+
     public async Task<string> DownloadAsync(string target, CancellationToken cancellationToken = default)
     {
         var page = await RequirePageAsync(cancellationToken).ConfigureAwait(false);
@@ -404,6 +430,45 @@ public sealed class CipherBrowserSession : IAsyncDisposable
             };
 
         return await FirstUsableAsync(candidates).ConfigureAwait(false);
+    }
+
+    private async Task<ILocator?> ResolveFileInputAsync(IPage page, string target)
+    {
+        var safeToken = target.Replace("'", string.Empty, StringComparison.Ordinal)
+                              .Replace("\"", string.Empty, StringComparison.Ordinal);
+        var candidates = IsSelectorLike(target)
+            ? new[] { page.Locator(target) }
+            : new[]
+            {
+                page.GetByLabel(target, new PageGetByLabelOptions { Exact = false }).First,
+                page.Locator($"input[type='file'][name='{safeToken}']"),
+                page.Locator($"input[type='file'][aria-label*='{safeToken}' i]"),
+                page.Locator(target)
+            };
+
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                if (await candidate.CountAsync().ConfigureAwait(false) == 0)
+                {
+                    continue;
+                }
+
+                var first = candidate.First;
+                var typeAttr = await first.GetAttributeAsync("type").ConfigureAwait(false);
+                if (string.Equals(typeAttr, "file", StringComparison.OrdinalIgnoreCase))
+                {
+                    return first;
+                }
+            }
+            catch (PlaywrightException)
+            {
+                // Try the next locator strategy.
+            }
+        }
+
+        return null;
     }
 
     private static async Task<ILocator?> FirstUsableAsync(IEnumerable<ILocator> candidates)

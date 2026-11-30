@@ -7,6 +7,7 @@ using CIPHER.Browser;
 using CIPHER.Core;
 using CIPHER.Delegation;
 using CIPHER.Memory;
+using CIPHER.Vision;
 using CIPHER.Voice;
 
 namespace CIPHER.App.ViewModels;
@@ -71,7 +72,8 @@ public sealed class MainWindowViewModel : ObservableObject
                 new InputService(),
                 appPathResolver: (name, cancellationToken) => _memoryStore is null
                     ? Task.FromResult<string?>(null)
-                    : _memoryStore.GetAppPathAsync(name, cancellationToken)),
+                    : _memoryStore.GetAppPathAsync(name, cancellationToken),
+                visionService: new WindowsOcrVisionService()),
             _browserExecutor,
             new DelegationActionExecutor(() => new AiDelegationOptions(
                 _settings.AiDelegationEnabled && !global::CIPHER.App.App.IsSafeMode,
@@ -529,6 +531,33 @@ public sealed class MainWindowViewModel : ObservableObject
 
         try
         {
+            if (WorkflowSyntax.TryParseSteps(effectiveText, out var workflowSteps))
+            {
+                var workflowRunner = new WorkflowRunner(engine);
+                var workflowResult = await Task.Run(
+                    () => workflowRunner.ExecuteAsync(workflowSteps, CommandContext.Current, _cancellationTokenSource.Token));
+
+                AddConversation($"CIPHER: {workflowResult.SummaryMessage}");
+                var firstLine = workflowResult.SummaryMessage.Split('\n', 2)[0].Trim();
+                SpeakResultMessage(firstLine);
+                StatusText = workflowResult.Status switch
+                {
+                    CipherTaskStatus.Succeeded => "Completed",
+                    CipherTaskStatus.SucceededUnverified => "Completed — not independently verified",
+                    CipherTaskStatus.Cancelled => "Cancelled",
+                    CipherTaskStatus.Blocked => "Blocked by policy",
+                    _ => "Failed"
+                };
+                ProgressValue = workflowResult.Status is CipherTaskStatus.Succeeded or CipherTaskStatus.SucceededUnverified ? 100 : 0;
+                ProgressText = firstLine;
+                foreach (var step in workflowResult.CompletedSteps)
+                {
+                    AuditTaskOutcome(step.Result);
+                }
+
+                return;
+            }
+
             var result = await Task.Run(
                 () => engine.ExecuteTextAsync(effectiveText, CommandContext.Current, _cancellationTokenSource.Token));
 
@@ -546,14 +575,17 @@ public sealed class MainWindowViewModel : ObservableObject
             ProgressValue = result.Status is CipherTaskStatus.Succeeded or CipherTaskStatus.SucceededUnverified ? 100 : 0;
             AuditTaskOutcome(result);
 
-            // An AI-suggested command is placed in the input box for explicit user review;
-            // it only runs if the user presses Send (full policy + confirmation applies).
+            // An AI-suggested command (or multi-step `workflow: ...` plan) is placed in the
+            // input box for explicit user review; it only runs if the user presses Send.
             if (result.ActionResult?.Data is { } resultData &&
                 resultData.TryGetValue("suggestedCommand", out var suggestedCommand) &&
                 !string.IsNullOrWhiteSpace(suggestedCommand))
             {
                 Input = suggestedCommand;
-                ProgressText = "Review the AI-suggested command in the input box, then press Send to run it. It has NOT run yet.";
+                var isWorkflow = WorkflowSyntax.TryParseSteps(suggestedCommand, out var suggestedSteps) && suggestedSteps.Count > 1;
+                ProgressText = isWorkflow
+                    ? $"Review the AI-suggested {suggestedSteps.Count}-step workflow in the input box, then press Send to run it step-by-step with full policy & confirmation checks."
+                    : "Review the AI-suggested command in the input box, then press Send to run it. It has NOT run yet.";
             }
         }
         catch (OperationCanceledException)

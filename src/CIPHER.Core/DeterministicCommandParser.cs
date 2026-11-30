@@ -155,6 +155,32 @@ public sealed class DeterministicCommandParser : ICommandParser
                 confidence: 0.95);
         }
 
+        match = Match(commandText, "^(?:ocr\\s+window|read\\s+screen\\s+text\\s+(?:in|from)|capture\\s+text\\s+(?:in|from))\\s+(?:the\\s+)?(?<target>.+)$");
+        if (match.Success)
+        {
+            var target = CleanTarget(match.Groups["target"].Value);
+            return Create(
+                original,
+                commandText,
+                IntentKind.OcrWindowText,
+                target: target,
+                summary: $"Read rendered screen text in {target} via offline OCR",
+                confidence: 0.95);
+        }
+
+        match = Match(commandText, "^(?:ocr|read\\s+(?:the\\s+)?text\\s+(?:in|from)\\s+image|read\\s+image(?:\\s+text)?)\\s+(?<target>.+)$");
+        if (match.Success)
+        {
+            var target = CleanPathTarget(match.Groups["target"].Value);
+            return Create(
+                original,
+                commandText,
+                IntentKind.ReadImageText,
+                target: target,
+                summary: $"Read text from image {target} via offline OCR",
+                confidence: 0.95);
+        }
+
         match = Match(commandText, "^(?:read|get|show)\\s+(?:the\\s+)?(?:text|contents?)\\s+(?:in|from)\\s+(?:the\\s+)?(?<target>.+)$");
         if (match.Success)
         {
@@ -476,6 +502,22 @@ public sealed class DeterministicCommandParser : ICommandParser
                 risk: RiskLevel.Medium,
                 summary: $"Fill the '{target}' field in the browser",
                 confidence: 0.94);
+        }
+
+        match = Match(commandText, "^(?:browser\\s+upload|upload\\s+file)\\s+(?<file>.+?)\\s+(?:to|into)\\s+(?:the\\s+)?(?<field>.+)$");
+        if (match.Success)
+        {
+            var filePath = CleanPathTarget(match.Groups["file"].Value);
+            var field = CleanTarget(match.Groups["field"].Value);
+            return Create(
+                original,
+                commandText,
+                IntentKind.BrowserUploadFile,
+                target: field,
+                argument: filePath,
+                risk: RiskLevel.High,
+                summary: $"Upload '{filePath}' into '{field}' in the browser",
+                confidence: 0.95);
         }
 
         match = Match(commandText, "^browser download\\s+(?<target>.+)$");

@@ -24,10 +24,12 @@ public sealed class BuiltInActionExecutor : IActionExecutor
         {
             IntentKind.Help => ActionResult.Ok(
                 "Supported commands: open <app>, close <app>, switch to <window>, type <text>, " +
-                "press <keys>, read text in <window>, verify <window> contains <text>, " +
+                "press <keys>, read text in <window>, ocr window <window>, ocr <image-path>, verify <window> contains <text>, " +
                 "click <name> button in <window>, type <text> into <field> in <window>, " +
-                "open website <url>, read page text, browser click <name>, browser fill <field> with <text>, browser download <link>, " +
+                "open website <url>, read page text, browser click <name>, browser fill <field> with <text>, " +
+                "browser upload <file> to <field>, browser download <link>, " +
                 "browser list tabs, browser new tab [url], switch to tab <n>, browser close tab [n], " +
+                "workflow: <cmd1> ; <cmd2>, " +
                 "ask ai <question> (external AI delegation, only when enabled in Settings), " +
                 "alias <name> = <command>, list aliases, forget alias <name>, " +
                 "remember app <name> at <path>, list apps, list history, " +

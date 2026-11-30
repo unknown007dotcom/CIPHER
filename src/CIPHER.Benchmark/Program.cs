@@ -265,6 +265,29 @@ internal static class Program
 
             Console.WriteLine();
             Console.WriteLine($"STAGE11 BENCHMARK RESULT: {(gatesPassed ? "PASS" : "FAIL")}");
+            var summaryNotice = string.Create(
+                CultureInfo.InvariantCulture,
+                $"os={report.OperatingSystem}; dotnet={report.DotNetVersion}; cpus={report.ProcessorCount}; " +
+                $"heapDeltaKiB={report.ManagedInitDeltaKiB:F2}; " +
+                $"parserP50us={parserStats.P50:F3}/p95={parserStats.P95:F3}; " +
+                $"policyP50us={policyStats.P50:F3}/p95={policyStats.P95:F3}; " +
+                $"engineStatelessP50ms={statelessEngineStats.P50:F3}/p95={statelessEngineStats.P95:F3}; " +
+                $"engineSqliteP50ms={journaledEngineStats.P50:F3}/p95={journaledEngineStats.P95:F3}; " +
+                $"aliasP50ms={aliasLookupStats.P50:F3}/p95={aliasLookupStats.P95:F3}; " +
+                $"appPathP50ms={appPathLookupStats.P50:F3}/p95={appPathLookupStats.P95:F3}; " +
+                $"historyP50ms={historyRetrievalStats.P50:F3}/p95={historyRetrievalStats.P95:F3}; " +
+                $"auditAppendP50ms={auditAppendStats.P50:F3}; auditVerify100P50ms={auditVerifyStats.P50:F3}; " +
+                $"appStartMs={(appMeasurement?.StartupMilliseconds ?? -1):F1}; " +
+                $"appIdleRamMiB={(appMeasurement?.IdleWorkingSetMiB ?? -1):F2}; " +
+                $"appPrivMiB={(appMeasurement?.IdlePrivateMemoryMiB ?? -1):F2}; " +
+                $"appPeakMiB={(appMeasurement?.PeakWorkingSetMiB ?? -1):F2}; " +
+                $"appIdleCpuPct={(appMeasurement?.IdleCpuPercent ?? -1):F3}; " +
+                $"msiMiB={(msiMeasurement?.SizeMiB ?? -1):F2}; msiBytes={msiMeasurement?.SizeBytes ?? -1}; " +
+                $"installMs={(msiMeasurement?.InstallMilliseconds ?? -1):F0}; " +
+                $"uninstallMs={(msiMeasurement?.UninstallMilliseconds ?? -1):F0}");
+            Console.WriteLine(gatesPassed
+                ? $"::notice title=CIPHER Stage 11 Benchmark::PASS | {summaryNotice}"
+                : $"::error title=CIPHER Stage 11 Benchmark::FAIL | {summaryNotice}");
             return gatesPassed ? 0 : 1;
         }
         finally

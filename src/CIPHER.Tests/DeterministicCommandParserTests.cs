@@ -260,4 +260,23 @@ public sealed class DeterministicCommandParserTests
         Assert.Equal(IntentKind.BrowserCloseTab, closeIndexed.Intent);
         Assert.Equal("3", closeIndexed.Target);
     }
+
+    [Fact]
+    public void Parse_OfflineOcrAndBrowserUploadCommands()
+    {
+        var ocrFile = _parser.Parse("ocr \"C:\\Users\\Public\\invoice.png\"", _context);
+        var readImage = _parser.Parse("read text from image C:\\Temp\\banner.png", _context);
+        var ocrWin = _parser.Parse("ocr window Calculator", _context);
+        var upload = _parser.Parse("browser upload \"C:\\Users\\Public\\resume.pdf\" to Resume upload", _context);
+
+        Assert.Equal(IntentKind.ReadImageText, ocrFile.Intent);
+        Assert.Equal("C:\\Users\\Public\\invoice.png", ocrFile.Target);
+        Assert.Equal(IntentKind.ReadImageText, readImage.Intent);
+        Assert.Equal("C:\\Temp\\banner.png", readImage.Target);
+        Assert.Equal(IntentKind.OcrWindowText, ocrWin.Intent);
+        Assert.Equal("Calculator", ocrWin.Target);
+        Assert.Equal(IntentKind.BrowserUploadFile, upload.Intent);
+        Assert.Equal("Resume upload", upload.Target);
+        Assert.Equal("C:\\Users\\Public\\resume.pdf", upload.Argument);
+    }
 }

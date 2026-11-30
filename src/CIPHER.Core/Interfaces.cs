@@ -31,3 +31,18 @@ public interface IConfirmationService
         PolicyDecision decision,
         CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// Lazy, offline screen/image OCR fallback used only when UI Automation cannot read a
+/// custom-rendered window or when the user explicitly requests image/window OCR.
+/// </summary>
+public interface IVisionCaptureService
+{
+    bool IsAvailable { get; }
+
+    string UnavailableReason { get; }
+
+    Task<string?> ReadWindowTextAsync(IntPtr windowHandle, CancellationToken cancellationToken = default);
+
+    Task<string?> ReadImageFileTextAsync(string imagePath, CancellationToken cancellationToken = default);
+}

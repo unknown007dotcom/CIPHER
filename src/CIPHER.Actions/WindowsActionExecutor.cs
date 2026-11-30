@@ -17,6 +17,7 @@ public sealed class WindowsActionExecutor : IActionExecutor
     private readonly TextControlService _textControlService;
     private readonly UiElementService _uiElementService;
     private readonly Func<string, CancellationToken, Task<string?>>? _appPathResolver;
+    private readonly IVisionCaptureService? _visionService;
 
     public WindowsActionExecutor()
         : this(new WindowService(), new InputService(), new TextControlService())
@@ -28,13 +29,15 @@ public sealed class WindowsActionExecutor : IActionExecutor
         InputService inputService,
         TextControlService? textControlService = null,
         UiElementService? uiElementService = null,
-        Func<string, CancellationToken, Task<string?>>? appPathResolver = null)
+        Func<string, CancellationToken, Task<string?>>? appPathResolver = null,
+        IVisionCaptureService? visionService = null)
     {
         _windowService = windowService ?? throw new ArgumentNullException(nameof(windowService));
         _inputService = inputService ?? throw new ArgumentNullException(nameof(inputService));
         _textControlService = textControlService ?? new TextControlService();
         _uiElementService = uiElementService ?? new UiElementService(inputService);
         _appPathResolver = appPathResolver;
+        _visionService = visionService;
     }
 
     public bool CanExecute(ParsedCommand command)
@@ -47,6 +50,8 @@ public sealed class WindowsActionExecutor : IActionExecutor
             IntentKind.PressKeys or
             IntentKind.ReadWindowText or
             IntentKind.VerifyWindowText or
+            IntentKind.ReadImageText or
+            IntentKind.OcrWindowText or
             IntentKind.ClickUiElement or
             IntentKind.TypeIntoUiElement or
             IntentKind.OpenPath or
@@ -116,8 +121,10 @@ public sealed class WindowsActionExecutor : IActionExecutor
             IntentKind.SwitchWindow => SwitchWindow(command),
             IntentKind.TypeText => TypeText(command),
             IntentKind.PressKeys => PressKeys(command),
-            IntentKind.ReadWindowText => ReadWindowText(command),
-            IntentKind.VerifyWindowText => VerifyWindowText(command),
+            IntentKind.ReadWindowText => ReadWindowText(command, cancellationToken),
+            IntentKind.VerifyWindowText => VerifyWindowText(command, cancellationToken),
+            IntentKind.ReadImageText => ReadImageText(command, context, cancellationToken),
+            IntentKind.OcrWindowText => OcrWindowText(command, cancellationToken),
             IntentKind.ClickUiElement => ClickUiElement(command),
             IntentKind.TypeIntoUiElement => TypeIntoUiElement(command),
             IntentKind.OpenPath => OpenPath(command, context),
@@ -377,7 +384,7 @@ public sealed class WindowsActionExecutor : IActionExecutor
             data: new Dictionary<string, string> { ["characterCount"] = command.Argument.Length.ToString() });
     }
 
-    private ActionResult ReadWindowText(ParsedCommand command)
+    private ActionResult ReadWindowText(ParsedCommand command, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(command.Target))
         {
@@ -391,18 +398,38 @@ public sealed class WindowsActionExecutor : IActionExecutor
         }
 
         var title = window.Current.Name;
+        var method = "UIAutomation";
         var text = _textControlService.ReadWindowText(window);
+        if (text is null && _visionService is { IsAvailable: true })
+        {
+            var handle = TryGetWindowHandle(window);
+            if (handle != IntPtr.Zero)
+            {
+                text = _visionService.ReadWindowTextAsync(handle, cancellationToken).GetAwaiter().GetResult();
+                if (text is not null)
+                {
+                    method = "Windows.Media.Ocr";
+                }
+            }
+        }
+
         if (text is null)
         {
+            var ocrNote = _visionService is null
+                ? string.Empty
+                : _visionService.IsAvailable
+                    ? " Offline OCR capture also found no readable window image."
+                    : $" Offline OCR fallback is unavailable ({_visionService.UnavailableReason}).";
             return ActionResult.Fail(
-                $"CIPHER found '{title}' but its text content is not readable through UI Automation.",
+                $"CIPHER found '{title}' but its text content is not readable through UI Automation.{ocrNote}",
                 "TEXT_NOT_READABLE");
         }
 
         var displayText = text.Length <= 500 ? text : text[..500] + "…";
+        var sourceLabel = method == "Windows.Media.Ocr" ? " (via offline Windows OCR fallback)" : string.Empty;
         var message = text.Length == 0
-            ? $"The editor in '{title}' is empty."
-            : $"Text in '{title}': {displayText}";
+            ? $"No text was found in '{title}'{sourceLabel}."
+            : $"Text in '{title}'{sourceLabel}: {displayText}";
 
         return ActionResult.Ok(
             message,
@@ -410,12 +437,13 @@ public sealed class WindowsActionExecutor : IActionExecutor
             data: new Dictionary<string, string>
             {
                 ["windowTitle"] = title,
+                ["method"] = method,
                 ["characterCount"] = text.Length.ToString(),
                 ["text"] = text.Length <= 4_000 ? text : text[..4_000]
             });
     }
 
-    private ActionResult VerifyWindowText(ParsedCommand command)
+    private ActionResult VerifyWindowText(ParsedCommand command, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(command.Target))
         {
@@ -434,26 +462,148 @@ public sealed class WindowsActionExecutor : IActionExecutor
         }
 
         var title = window.Current.Name;
+        var method = "UIAutomation";
         var text = _textControlService.ReadWindowText(window);
+        if (text is null && _visionService is { IsAvailable: true })
+        {
+            var handle = TryGetWindowHandle(window);
+            if (handle != IntPtr.Zero)
+            {
+                text = _visionService.ReadWindowTextAsync(handle, cancellationToken).GetAwaiter().GetResult();
+                if (text is not null)
+                {
+                    method = "Windows.Media.Ocr";
+                }
+            }
+        }
+
         if (text is null)
         {
             return ActionResult.Fail(
-                $"CIPHER found '{title}' but its text content is not readable through UI Automation, so the text could not be verified.",
+                $"CIPHER found '{title}' but its text content is not readable through UI Automation or offline OCR, so the text could not be verified.",
                 "TEXT_NOT_READABLE");
         }
 
+        var viaNote = method == "Windows.Media.Ocr" ? " (via offline Windows OCR fallback)" : string.Empty;
         if (TextMatching.ContainsText(text, command.Argument))
         {
             return ActionResult.Ok(
-                $"Verified: '{title}' contains the expected text.",
+                $"Verified{viaNote}: '{title}' contains the expected text.",
                 verified: true,
-                data: new Dictionary<string, string> { ["windowTitle"] = title });
+                data: new Dictionary<string, string>
+                {
+                    ["windowTitle"] = title,
+                    ["method"] = method
+                });
         }
 
         var preview = text.Length <= 200 ? text : text[..200] + "…";
         return ActionResult.Fail(
-            $"Verification failed: '{title}' does not contain the expected text. Current content begins: {preview}",
+            $"Verification failed{viaNote}: '{title}' does not contain the expected text. Current content begins: {preview}",
             "TEXT_NOT_FOUND");
+    }
+
+    private ActionResult OcrWindowText(ParsedCommand command, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(command.Target))
+        {
+            return ActionResult.Fail("No window was specified.", "WINDOW_NOT_SPECIFIED");
+        }
+
+        if (_visionService is null || !_visionService.IsAvailable)
+        {
+            return ActionResult.Fail(
+                _visionService?.UnavailableReason ?? "Offline Windows OCR is not configured in this host.",
+                "OCR_UNAVAILABLE");
+        }
+
+        var window = _windowService.FindWindow(command.Target);
+        if (window is null)
+        {
+            return ActionResult.Fail($"No visible window matching '{command.Target}' was found.", "WINDOW_NOT_FOUND");
+        }
+
+        var title = window.Current.Name;
+        var handle = TryGetWindowHandle(window);
+        if (handle == IntPtr.Zero)
+        {
+            return ActionResult.Fail($"'{title}' does not expose a native window handle for screen capture.", "WINDOW_HANDLE_UNAVAILABLE");
+        }
+
+        var text = _visionService.ReadWindowTextAsync(handle, cancellationToken).GetAwaiter().GetResult();
+        if (text is null)
+        {
+            return ActionResult.Fail($"Could not capture '{title}' for offline OCR.", "OCR_CAPTURE_FAILED");
+        }
+
+        var display = text.Length <= 500 ? text : text[..500] + "…";
+        var message = text.Length == 0
+            ? $"Offline OCR captured '{title}' but detected no text."
+            : $"OCR text in '{title}': {display}";
+        return ActionResult.Ok(
+            message,
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["windowTitle"] = title,
+                ["method"] = "Windows.Media.Ocr",
+                ["characterCount"] = text.Length.ToString(),
+                ["text"] = text.Length <= 4_000 ? text : text[..4_000]
+            });
+    }
+
+    private ActionResult ReadImageText(ParsedCommand command, CommandContext context, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(command.Target))
+        {
+            return ActionResult.Fail("No image path was specified.", "PATH_NOT_SPECIFIED");
+        }
+
+        if (_visionService is null || !_visionService.IsAvailable)
+        {
+            return ActionResult.Fail(
+                _visionService?.UnavailableReason ?? "Offline Windows OCR is not configured in this host.",
+                "OCR_UNAVAILABLE");
+        }
+
+        var fullPath = NormalizePath(command.Target, context);
+        if (!File.Exists(fullPath))
+        {
+            return ActionResult.Fail($"The image file '{fullPath}' does not exist.", "FILE_NOT_FOUND");
+        }
+
+        var text = _visionService.ReadImageFileTextAsync(fullPath, cancellationToken).GetAwaiter().GetResult();
+        if (text is null)
+        {
+            return ActionResult.Fail($"Offline OCR could not decode '{fullPath}' as a supported image.", "OCR_DECODE_FAILED");
+        }
+
+        var display = text.Length <= 500 ? text : text[..500] + "…";
+        var message = text.Length == 0
+            ? $"Offline OCR read '{fullPath}' cleanly, but no text was detected in the image."
+            : $"OCR text from '{Path.GetFileName(fullPath)}': {display}";
+        return ActionResult.Ok(
+            message,
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["path"] = fullPath,
+                ["method"] = "Windows.Media.Ocr",
+                ["characterCount"] = text.Length.ToString(),
+                ["text"] = text.Length <= 4_000 ? text : text[..4_000]
+            });
+    }
+
+    private static IntPtr TryGetWindowHandle(AutomationElement window)
+    {
+        try
+        {
+            return (IntPtr)window.Current.NativeWindowHandle;
+        }
+        catch (ElementNotAvailableException)
+        {
+            return IntPtr.Zero;
+        }
     }
 
     private ActionResult PressKeys(ParsedCommand command)

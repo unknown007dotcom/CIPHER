@@ -35,6 +35,7 @@ public sealed class BrowserActionExecutor : IActionExecutor, IAsyncDisposable
             IntentKind.ReadWebPage or
             IntentKind.BrowserClickElement or
             IntentKind.BrowserFillField or
+            IntentKind.BrowserUploadFile or
             IntentKind.BrowserDownload or
             IntentKind.BrowserListTabs or
             IntentKind.BrowserNewTab or
@@ -72,6 +73,7 @@ public sealed class BrowserActionExecutor : IActionExecutor, IAsyncDisposable
                 IntentKind.ReadWebPage => await ReadWebPageAsync(session, command, cancellationToken).ConfigureAwait(false),
                 IntentKind.BrowserClickElement => await ClickAsync(session, command, cancellationToken).ConfigureAwait(false),
                 IntentKind.BrowserFillField => await FillAsync(session, command, cancellationToken).ConfigureAwait(false),
+                IntentKind.BrowserUploadFile => await UploadFileAsync(session, command, context, cancellationToken).ConfigureAwait(false),
                 IntentKind.BrowserDownload => await DownloadAsync(session, command, cancellationToken).ConfigureAwait(false),
                 IntentKind.BrowserListTabs => await ListTabsAsync(session, cancellationToken).ConfigureAwait(false),
                 IntentKind.BrowserNewTab => await NewTabAsync(session, command, cancellationToken).ConfigureAwait(false),
@@ -254,6 +256,48 @@ public sealed class BrowserActionExecutor : IActionExecutor, IAsyncDisposable
                 : $"Filled '{command.Target}', but the read-back value differs from the requested text.",
             verified: false,
             data: new Dictionary<string, string> { ["field"] = command.Target });
+    }
+
+    private static async Task<ActionResult> UploadFileAsync(
+        CipherBrowserSession session,
+        ParsedCommand command,
+        CommandContext context,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(command.Target))
+        {
+            return ActionResult.Fail("No browser file field was specified.", "ELEMENT_NOT_SPECIFIED");
+        }
+
+        if (string.IsNullOrWhiteSpace(command.Argument))
+        {
+            return ActionResult.Fail("No local file path was specified.", "PATH_NOT_SPECIFIED");
+        }
+
+        if (session.CurrentUrl is null)
+        {
+            return ActionResult.Fail("No web page is open yet. Open a website first.", "NO_PAGE_OPEN");
+        }
+
+        var fullPath = PathSafety.NormalizePath(command.Argument, context.WorkingDirectory);
+        if (!File.Exists(fullPath))
+        {
+            return ActionResult.Fail($"The file '{fullPath}' does not exist.", "FILE_NOT_FOUND");
+        }
+
+        var outcome = await session.UploadFileAsync(command.Target, fullPath, cancellationToken).ConfigureAwait(false);
+        return ActionResult.Ok(
+            outcome.Verified
+                ? $"Attached '{Path.GetFileName(fullPath)}' to '{command.Target}' and verified the browser file selection."
+                : $"Selected '{Path.GetFileName(fullPath)}' on '{command.Target}', but the browser file selection could not be read back.",
+            verified: outcome.Verified,
+            data: new Dictionary<string, string>
+            {
+                ["field"] = command.Target,
+                ["filePath"] = fullPath,
+                ["fileName"] = outcome.AttachedFileName ?? string.Empty,
+                ["attachedFileName"] = outcome.AttachedFileName ?? string.Empty
+            });
     }
 
     private static async Task<ActionResult> DownloadAsync(
