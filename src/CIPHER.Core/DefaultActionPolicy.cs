@@ -252,11 +252,25 @@ public sealed class DefaultActionPolicy : IActionPolicy
                     return Block(RiskLevel.High, "No local file path was supplied for upload.");
                 }
 
+                if (IsCredentialFieldName(command.Target))
+                {
+                    return Block(
+                        RiskLevel.Critical,
+                        "CIPHER does not attach files into password, secret, or credential fields.");
+                }
+
+                if (PathSafety.IsProtectedPath(command.Argument, context.WorkingDirectory))
+                {
+                    return Block(
+                        RiskLevel.Critical,
+                        "Uploading files from protected Windows, program, or CIPHER internal directories is blocked.");
+                }
+
                 if (IsCipherSecretOrAuditFile(command.Argument, context.WorkingDirectory))
                 {
                     return Block(
                         RiskLevel.Critical,
-                        "CIPHER internal secret and audit files can never be uploaded to websites.");
+                        "CIPHER internal secret, database, quarantine, and audit files can never be uploaded to websites.");
                 }
 
                 return Allow(
@@ -465,8 +479,18 @@ public sealed class DefaultActionPolicy : IActionPolicy
         {
             var fullPath = PathSafety.NormalizePath(path, workingDirectory);
             var cipherRoot = Path.Combine(localAppData, "CIPHER");
-            return PathSafety.IsSameOrDescendant(fullPath, Path.Combine(cipherRoot, "secrets")) ||
-                   PathSafety.IsSameOrDescendant(fullPath, Path.Combine(cipherRoot, "logs"));
+            if (!PathSafety.IsSameOrDescendant(fullPath, cipherRoot))
+            {
+                return false;
+            }
+
+            // User-generated AI results and browser downloads live under Results/ and Downloads/;
+            // everything else under %LocalAppData%\CIPHER (secrets, logs, Quarantine, SQLite DB,
+            // settings, DPAPI blobs, audit files) is internal assistant state and blocked.
+            var resultsDir = Path.Combine(cipherRoot, "Results");
+            var downloadsDir = Path.Combine(cipherRoot, "Downloads");
+            return !PathSafety.IsStrictDescendant(fullPath, resultsDir) &&
+                   !PathSafety.IsStrictDescendant(fullPath, downloadsDir);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {

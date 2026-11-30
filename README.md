@@ -7,13 +7,15 @@ interface, deterministic local commands, Windows automation, an explicit action-
 and a staged path toward voice, browser automation, external-AI delegation, persistent memory,
 and a real offline WiX MSI installer.
 
-> Current status: **Stages 1–10 implemented; Windows CI passing, including the automated
-> Notepad milestone, named-element targeting, browser automation, offline voice,
-> kill/restart memory-recovery, external-AI delegation, security-gate harnesses, and a
-> CI-built `CIPHER.msi` (~347 MiB) that installs, verifies, and uninstalls on the
-> runner.** This repository is not yet a release: clean-machine offline install
-> validation on Windows 10/11 VMs and interactive WPF/desktop tests on a physical
-> Windows session are still required before release.
+> Current status: **Stages 1–12 implemented; Windows CI passing across unit tests, Notepad
+> milestone, named-element targeting, browser automation (including multi-tab & verified file
+> upload), offline voice, kill/restart memory recovery, external-AI single & multi-step
+> workflow delegation, security-gate harnesses, offline Windows OCR / Vision fallback
+> (`CIPHER.VisionTest`), Stage 11 performance & footprint benchmarks (`CIPHER.Benchmark`),
+> and a CI-built `CIPHER.msi` (~347 MiB) verified end-to-end by `verify-offline-install.ps1`
+> (install, payload verification, self-contained launch, uninstall, and user-data preservation).**
+> Before tagging v1.0.0, physical interactive Windows 10/11 desktop sign-off is still recommended
+> alongside the automated CI runner verification.
 
 ## What is implemented now
 
@@ -26,6 +28,8 @@ and a real offline WiX MSI installer.
   - progress/status text;
   - cancellation;
   - settings panel for wake phrase and always-on-top behavior;
+  - PerMonitorV2 multi-DPI (100%–200%) and multi-monitor Dynamic Island geometry
+    (`IslandWindowPlacement`, `OnDpiChanged`, and `DisplaySettingsChanged`);
   - system tray icon with show/hide/exit;
   - Ctrl+Alt+C global show/hide hotkey (with a clear message if another app owns it).
 - Offline deterministic command parser. It does not require an LLM, API key, cloud account, or
@@ -41,23 +45,31 @@ and a real offline WiX MSI installer.
   - find and focus windows through UI Automation;
   - type Unicode text and send keyboard shortcuts through Win32 `SendInput`;
   - read editor text back through UI Automation and verify expected content
-    (`read text in Notepad`, `verify Notepad contains ...`); typing reports itself as
-    verified only when the typed text is observed afterwards;
+    (`read text in Notepad`, `verify Notepad contains ...`), lazily falling back to offline
+    Windows OCR (`Windows.Media.Ocr` + Win32 `PrintWindow` capture in `CIPHER.Vision`) when a
+    custom-rendered window exposes no UI Automation text patterns; explicit offline OCR commands
+    (`ocr "<image>"`, `ocr window <window>`) are also available;
   - create/list/copy/move/rename files and folders;
   - move deleted items to a reversible local quarantine instead of permanently deleting them.
+- Multi-step deterministic workflows (`WorkflowRunner`): run `workflow: step1 ; step2 ; step3`
+  (up to 10 steps) where every step undergoes full deterministic parsing, fail-closed policy
+  checks, per-step confirmation when required, and independent verification, stopping immediately
+  at the first blocked, cancelled, or failed step.
 - Playwright browser automation (Stage 5): open websites, read page title/text, fill
-  fields and buttons by accessible role/label, manage browser tabs (`browser list tabs`,
-  `browser new tab [url]`, `switch to tab <n>`, `browser close tab [n]`), self-heal if the
-  headed browser window is closed, and save downloads locally (never executed). Only
-  http/https URLs open; credential-bearing URLs and credential-field fills are blocked,
-  and dangerous buttons confirm first. The browser launches lazily and visibly when a
-  browser command runs.
+  fields and buttons by accessible role/label, upload files (`browser upload "<file>" to <field>`)
+  with mandatory per-file confirmation + DOM `files[0].name` verification, manage browser tabs
+  (`browser list tabs`, `browser new tab [url]`, `switch to tab <n>`, `browser close tab [n]`),
+  self-heal if the headed browser window is closed, and save downloads locally (never executed).
+  Only http/https URLs open; credential-bearing URLs, credential-field fills, and CIPHER's own
+  secret/audit files are blocked, and dangerous buttons confirm first. The browser launches
+  lazily and visibly when a browser command runs.
 - External AI delegation (Stage 8, optional and off by default): `ask ai <question>`
   shows the exact prompt for your approval, then sends it to a configurable
   OpenAI-compatible endpoint (cloud or a local model server). The API key is stored
   DPAPI-encrypted, replies are saved to the Results folder and read-back verified, and
-  AI-suggested commands are shown for review — never auto-run. Core CIPHER needs none
-  of this and works fully offline without it.
+  AI-suggested single commands or multi-step `COMMAND:` plans (`workflow: ...`) are shown in the
+  input box for review — never auto-run. Core CIPHER needs none of this and works fully offline
+  without it.
 - Persistent memory (Stage 7): a local SQLite store journals every task, so a session
   that ends mid-task is reported (and marked interrupted, never auto re-run) at the next
   start. Teach CIPHER with `alias morning = open notepad` and
@@ -86,18 +98,16 @@ and a real offline WiX MSI installer.
 - GitHub Actions workflow that restores, builds, tests, and publishes a validation build on a
   Windows runner.
 
-## What is not implemented yet
+## Remaining pre-release sign-off items
 
-The following are planned stages, not current claims:
+All core roadmap modules (Stages 1–12) are implemented and verified in Windows CI:
 
-- Clean-machine offline install/uninstall verification of `CIPHER.msi` on Windows 10/11
-  VMs (CI builds the MSI and proves install → shortcut → uninstall on the runner;
-  see `docs/TEST_REPORT_STAGE10.md`).
-- Browser-based AI platforms and multi-step delegated workflows (Stage 8 follow-ups;
-  API-based delegation is implemented).
-- Windows Graphics Capture/OCR fallback.
-- Interactive physical-machine benchmark comparison to pair with the automated CI Stage 11
-  benchmark report (`artifacts/benchmark-report.md`).
+- Physical interactive Windows 10/11 desktop sign-off (running `verify-install.bat` on an
+  air-gapped physical machine or VM, live microphone speech check, and physical multi-monitor
+  drag check) is recommended before tagging `v1.0.0`.
+- Browser-based consumer AI chat scraping remains intentionally excluded by design in favor of
+  explicit OpenAI-compatible API / local-server delegation (`CIPHER.Delegation`), preserving
+  deterministic reliability and platform Terms of Service compliance.
 
 The microphone button is push-to-talk and only opens the microphone while listening is
 active; when the speech model is missing it explains where to install it instead of
@@ -115,6 +125,9 @@ type Hello from CIPHER
 press Ctrl+S
 read text in Notepad
 verify Notepad contains Hello from CIPHER
+ocr "C:\Users\Public\slide.png"
+ocr window Calculator
+workflow: what time is it ; what is the date
 click Save button in Notepad
 type hello into Search field in Notepad
 open website example.com
@@ -123,6 +136,7 @@ list quarantine
 restore report.txt
 verify audit log
 browser fill Email with ada@example.com
+browser upload "C:\Users\Public\resume.pdf" to Attachment
 browser click Submit registration
 browser download Download hello.txt
 browser new tab https://example.com
@@ -168,7 +182,7 @@ From a Developer PowerShell or Command Prompt:
 setup-dev.bat
 build.bat Release
 test.bat Release
-src\CIPHER.App\bin\Release\net10.0-windows\win-x64\CIPHER.exe
+src\CIPHER.App\bin\Release\net10.0-windows10.0.19041.0\win-x64\CIPHER.exe
 ```
 
 Or with the .NET CLI:
@@ -204,6 +218,7 @@ it never downloads anything at install time. See `docs/TEST_REPORT_STAGE10.md`.
 | `test.bat` | Runs automated tests, writes a TRX file, and creates a test report. |
 | `benchmark.bat` | Builds and runs `CIPHER.Benchmark`, emitting Markdown and JSON performance reports into `artifacts\`. |
 | `package.bat` | Verifies the dependency bundle (SHA-256 manifest), publishes the app self-contained, builds `artifacts\CIPHER.msi`, and writes `artifacts\CIPHER.msi.sha256`. |
+| `verify-install.bat` | Installs `artifacts\CIPHER.msi` per-user, verifies bundled offline assets + Start Menu shortcut, launches the installed self-contained `CIPHER.exe --safe-mode`, runs Stage 4 UIA checks if built, uninstalls cleanly, and verifies `%LocalAppData%\CIPHER` user data preservation (`scripts\verify-offline-install.ps1`). |
 | `scripts\stage-dependencies.ps1` | One-time staging of offline payloads (Vosk model, libvosk, eSpeak NG, Chromium, licenses) + manifest regeneration. The only step that downloads. |
 | `clean.bat` | Removes `bin`, `obj`, test results, and `.vs` data without deleting source, dependencies, release artifacts, or user data. |
 
@@ -229,15 +244,16 @@ CIPHER/
     CIPHER.SecurityTest/   Cross-process audit-chain harness (Stage 9)
     CIPHER.Installer/      WiX v5 per-user MSI project (Stage 10; built by package.bat)
     CIPHER.Benchmark/      Performance, memory, startup, and MSI benchmark harness (Stage 11)
-  scripts/               Dependency staging + SHA-256 manifest verification (Stage 10)
+    CIPHER.Vision/         Lazy offline Windows.Media.Ocr + Win32 PrintWindow fallback (Stage 12)
+    CIPHER.VisionTest/     PNG OCR + UIA-less owner-drawn window fallback harness (Stage 12)
+  scripts/               Dependency staging, SHA-256 manifest, and MSI install verifier
   docs/
   dependencies/       Offline dependency staging instructions (large files not in Git)
   .github/workflows/  Windows build/test pipeline
 ```
 
-Future modules (such as an optional Vision/OCR fallback) will be added only when their
-implementations are real enough to build and test; empty placeholder projects are intentionally
-avoided.
+All modules in `CIPHER.sln` contain real, CI-tested implementations; empty placeholder projects
+are never checked in.
 
 ## Security model
 
@@ -262,6 +278,8 @@ See [SECURITY.md](SECURITY.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - [Stage 8 external AI delegation report](docs/TEST_REPORT_STAGE8.md)
 - [Stage 9 security & recovery report](docs/TEST_REPORT_STAGE9.md)
 - [Stage 10 WiX MSI report](docs/TEST_REPORT_STAGE10.md)
+- [Stage 11 performance & footprint report](docs/TEST_REPORT_STAGE11.md)
+- [Stage 12 offline vision, workflows & upload report](docs/TEST_REPORT_STAGE12.md)
 - [Threat model](docs/THREAT_MODEL.md)
 - [Changelog](CHANGELOG.md)
 

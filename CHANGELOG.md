@@ -9,6 +9,29 @@ once the first tested release exists.
 
 ### Added
 
+- Stage 12 offline Vision / OCR fallback (`src/CIPHER.Vision`, `src/CIPHER.VisionTest`):
+  OS-provided WinRT `Windows.Media.Ocr` + Win32 `PrintWindow`/`BitBlt` in-memory capture, loaded
+  lazily with zero idle RAM overhead and zero network access. `read window` and `verify ... contains`
+  automatically fall back to offline OCR (`method = Windows.Media.Ocr`) when UI Automation exposes
+  no readable text controls, alongside explicit `ocr "<image>"` and `ocr window <window>` commands.
+- Multi-step deterministic & AI-delegated workflows (`WorkflowSyntax`, `WorkflowRunner`,
+  `DelegationActionExecutor`): `workflow: step1 ; step2` runs up to 10 steps sequentially through
+  full deterministic parsing, fail-closed policy checks, per-step confirmation, and independent
+  verification, stopping immediately on the first non-success. Multi-line `COMMAND:` plans from
+  external AI delegation now populate a reviewable `workflow: ...` suggestion in the input box
+  without auto-executing.
+- Verified browser file upload (`browser upload "<file>" to <field>`): requires mandatory per-file
+  user confirmation, blocks system/program/secret/audit files (`IsCipherSecretOrAuditFile`) and
+  credential fields, attaches via Playwright `SetInputFilesAsync`, and verifies DOM
+  `files[0].name` read-back.
+- PerMonitorV2 multi-DPI (100%–200%) and multi-monitor Dynamic Island geometry
+  (`IslandWindowPlacement`, `MainWindow.OnDpiChanged`, `SystemEvents.DisplaySettingsChanged`):
+  positions on the active/cursor monitor in DIPs, preserves user-dragged horizontal position across
+  expand/settings toggles, and clamps stranded windows back inside the monitor work area.
+- Clean-install MSI verification script (`scripts/verify-offline-install.ps1` and
+  `verify-install.bat`), exercised in Windows CI to verify silent per-user install, offline asset
+  bundle, self-contained `CIPHER.exe --safe-mode` launch, clean uninstall, and `%LocalAppData%\CIPHER`
+  user-data preservation.
 - Stage 11 performance & footprint benchmark harness (`src/CIPHER.Benchmark`, `benchmark.bat`,
   and CI job step): measures deterministic parser, policy, TaskEngine, SQLite memory lookup,
   audit-chain verification, WPF shell startup + idle RAM/CPU, and `CIPHER.msi` size + silent

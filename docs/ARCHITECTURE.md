@@ -12,23 +12,29 @@
 ## Current modules
 
 ```text
-CIPHER.App (WPF, net10.0-windows)
-  └─ tray + global hotkey shell, settings UI, DPAPI key entry, --safe-mode
-     references Core, Actions, Browser, Voice, Memory, Delegation
+CIPHER.App (WPF, net10.0-windows10.0.19041.0)
+  └─ PerMonitorV2 multi-DPI/multi-monitor shell, tray + global hotkey, settings UI,
+     DPAPI key entry, --safe-mode
+     references Core, Actions, Browser, Voice, Memory, Delegation, Vision
 
 CIPHER.Core (net10.0) — deterministic kernel, no platform dependencies
   ├─ DeterministicCommandParser / WakeWordDetector / TextMatching
   ├─ DefaultActionPolicy (fail-closed) / PathSafety / ApplicationCatalog
   ├─ TaskEngine (parse → policy → confirm → execute → verify → journal)
+  ├─ WorkflowRunner / WorkflowSyntax (sequential multi-step workflows, stop-on-error)
+  ├─ IslandWindowPlacement (multi-DPI & multi-monitor DIP geometry)
   ├─ MemoryCommandHandler (aliases/app paths re-enter the full pipeline)
   ├─ AuditLog (hash-chained, rotating) / SensitiveDataRedactor
   └─ BuiltInActionExecutor / AssistantSettings + JsonSettingsStore
 
 CIPHER.Actions (net10.0-windows) — WindowsActionExecutor, QuarantineService
-  (UI Automation, SendInput, process and file operations; graceful close only)
+  (UI Automation, SendInput, lazy IVisionCaptureService OCR fallback, process/file ops)
+
+CIPHER.Vision (net10.0-windows10.0.19041.0) — WindowsOcrVisionService, WindowBitmapCapture
+  (lazy OS Windows.Media.Ocr + in-memory Win32 PrintWindow/BitBlt window capture)
 
 CIPHER.Browser (net10.0) — Playwright sessions, BrowserActionExecutor
-  (lazy start; downloads saved, never executed; password inputs refused)
+  (lazy start; verified fills & confirmed file uploads; multi-tab; downloads never executed)
 
 CIPHER.Voice (net10.0-windows) — Vosk recognition, NAudio capture, eSpeak NG output
 
@@ -36,18 +42,18 @@ CIPHER.Memory (net10.0) — SqliteMemoryStore: task journal with interrupted-tas
   recovery, history, aliases, learned app paths, corruption quarantine
 
 CIPHER.Delegation (net10.0) — opt-in OpenAI-compatible client, DPAPI key store,
-  verified-artifact executor (suggestions never auto-executed)
+  verified-artifact executor + reviewable single/multi-step COMMAND extraction
 
 CIPHER.Installer (WiX v5, x64) — per-user offline MSI harvesting app, Vosk, eSpeak NG,
   Chromium, and third-party license notices
 
-Test & benchmark harnesses (net10.0 / net10.0-windows): CIPHER.Tests (xUnit),
-CIPHER.MilestoneTest (Stages 3/4/9), CIPHER.BrowserTest, CIPHER.VoiceTest,
-CIPHER.MemoryTest, CIPHER.DelegationTest, CIPHER.SecurityTest, CIPHER.Benchmark — see docs/TESTING.md
+Test & benchmark harnesses (net10.0 / net10.0-windows / net10.0-windows10.0.19041.0):
+CIPHER.Tests (xUnit), CIPHER.MilestoneTest (Stages 3/4/9), CIPHER.BrowserTest,
+CIPHER.VoiceTest, CIPHER.MemoryTest, CIPHER.DelegationTest, CIPHER.SecurityTest,
+CIPHER.Benchmark, CIPHER.VisionTest — see docs/TESTING.md
 ```
 
-Only the optional Vision/OCR fallback module remains unbuilt; modules are added only with
-working implementations (see `docs/IMPLEMENTATION_PLAN.md`).
+All planned architecture modules (Stages 1–12) are implemented and tested in Windows CI.
 
 ## Task flow
 
