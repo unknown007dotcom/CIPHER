@@ -267,6 +267,7 @@ public sealed class DeterministicCommandParserTests
         var ocrFile = _parser.Parse("ocr \"C:\\Users\\Public\\invoice.png\"", _context);
         var readImage = _parser.Parse("read text from image C:\\Temp\\banner.png", _context);
         var ocrWin = _parser.Parse("ocr window Calculator", _context);
+        var readWin = _parser.Parse("read window Calculator", _context);
         var upload = _parser.Parse("browser upload \"C:\\Users\\Public\\resume.pdf\" to Resume upload", _context);
 
         Assert.Equal(IntentKind.ReadImageText, ocrFile.Intent);
@@ -275,6 +276,8 @@ public sealed class DeterministicCommandParserTests
         Assert.Equal("C:\\Temp\\banner.png", readImage.Target);
         Assert.Equal(IntentKind.OcrWindowText, ocrWin.Intent);
         Assert.Equal("Calculator", ocrWin.Target);
+        Assert.Equal(IntentKind.ReadWindowText, readWin.Intent);
+        Assert.Equal("Calculator", readWin.Target);
         Assert.Equal(IntentKind.BrowserUploadFile, upload.Intent);
         Assert.Equal("Resume upload", upload.Target);
         Assert.Equal("C:\\Users\\Public\\resume.pdf", upload.Argument);

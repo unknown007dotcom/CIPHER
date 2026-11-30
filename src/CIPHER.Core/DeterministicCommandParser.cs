@@ -181,7 +181,7 @@ public sealed class DeterministicCommandParser : ICommandParser
                 confidence: 0.95);
         }
 
-        match = Match(commandText, "^(?:read|get|show)\\s+(?:the\\s+)?(?:text|contents?)\\s+(?:in|from)\\s+(?:the\\s+)?(?<target>.+)$");
+        match = Match(commandText, "^(?:(?:read|get|show)\\s+(?:the\\s+)?(?:text|contents?)\\s+(?:in|from)|(?:read|get|show)\\s+window)\\s+(?:the\\s+)?(?<target>.+)$");
         if (match.Success)
         {
             var target = CleanTarget(match.Groups["target"].Value);
