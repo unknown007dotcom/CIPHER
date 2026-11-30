@@ -163,7 +163,7 @@ internal static class Program
                 _ = await memoryStore.GetAppPathAsync($"tool {index % 25}");
             });
 
-            var historyRetrievalStats = await MeasureMillisecondsAsync(200, async _ =>
+            var historyRetrievalStats = await MeasureMillisecondsAsync(200, async _iteration =>
             {
                 _ = await memoryStore.GetRecentHistoryAsync(20);
             });
@@ -175,7 +175,7 @@ internal static class Program
             });
 
             var auditValid = true;
-            var auditVerifyStats = MeasureMilliseconds(50, _ =>
+            var auditVerifyStats = MeasureMilliseconds(50, _iteration =>
             {
                 var verify = AuditLog.Verify(auditPath);
                 if (!verify.IsValid || verify.EntryCount != 100)

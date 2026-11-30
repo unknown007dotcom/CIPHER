@@ -39,6 +39,11 @@ public sealed class DpapiApiKeyStore
 
     public void Save(string apiKey)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            throw new PlatformNotSupportedException("DPAPI API key storage is only supported on Windows.");
+        }
+
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             throw new ArgumentException("The API key must not be empty.", nameof(apiKey));
@@ -64,6 +69,11 @@ public sealed class DpapiApiKeyStore
 
     public string? Load()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            throw new PlatformNotSupportedException("DPAPI API key storage is only supported on Windows.");
+        }
+
         if (!File.Exists(_filePath))
         {
             return null;
