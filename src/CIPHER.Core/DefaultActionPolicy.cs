@@ -259,11 +259,9 @@ public sealed class DefaultActionPolicy : IActionPolicy
                         "CIPHER does not attach files into password, secret, or credential fields.");
                 }
 
-                if (PathSafety.IsProtectedPath(command.Argument, context.WorkingDirectory))
+                if (PathSafety.IsProtectedPath(command.Argument, out var uploadProtectedReason, context.WorkingDirectory))
                 {
-                    return Block(
-                        RiskLevel.Critical,
-                        "Uploading files from protected Windows, program, or CIPHER internal directories is blocked.");
+                    return Block(RiskLevel.Critical, uploadProtectedReason);
                 }
 
                 if (IsCipherSecretOrAuditFile(command.Argument, context.WorkingDirectory))
