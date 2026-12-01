@@ -54,3 +54,28 @@ honest verification semantics.
      SLM validation + `RunCommand` hallucination rejection.
 2. **Live Windows Native & Brain Integration Harness (`src/CIPHER.BrainTest`)**:
    - Executes all 10 live Windows OS & loopback SLM checks in `.github/workflows/ci.yml` on `windows-latest`.
+
+## Measured Windows CI Verification Results
+
+Verified in GitHub Actions `CIPHER CI` run **`46680987712`** (check-run `142761963579`, commit
+`63141cf`, `Microsoft Windows 10.0.26100`, `.NET 10.0.15`, 4 logical CPUs):
+
+- **`CIPHER.BrainTest`**: **`Passed 10/10 live checks`**
+  1. `InstalledAppCatalog` live Windows Start Menu + Registry discovery (`list installed apps`).
+  2. `SystemDiagnosticsService` Win32 CPU/RAM/Disk/Process telemetry (`GlobalMemoryStatusEx`, `GetSystemTimes`).
+  3. Live target window enumeration (`list open windows`), `what is on my screen` content inspection, and Win32 `maximize` / `snap left` / `minimize` / `restore window` verification.
+  4. Native GDI `BitBlt` + `PngBitmapEncoder` desktop PNG screenshot capture and PNG header verification.
+  5. Native STA Windows Clipboard write & verified read-back.
+  6. Smart file search (`find file`), UTF-8 local text file reading (`read file`), bare-name executable spoofing block (`EXECUTABLE_MATCH_BLOCKED`), and `%LocalAppData%\CIPHER` secret/audit path block (`Blocked`).
+  7. `CloseUnresponsiveApp` refusal to force-kill a healthy responsive window (`APPLICATION_STILL_RESPONSIVE`).
+  8. `NativeAudioService` Windows CoreAudio COM volume probe.
+  9. Phonetic/Jarvis wake-word (`Hey Jarvis`) + `HybridLocalBrain` (`EmbeddedNLU`) compound multi-step workflow execution.
+  10. Live `127.0.0.1` loopback OpenAI-compatible SLM server inference (`LocalSLM`) → policy-validated execution.
+- **Post-Stage-13 Footprint & Latency (`CIPHER.Benchmark`)**:
+  - Core + SQLite + Audit init managed heap delta: **`105.57 KiB`**
+  - Deterministic parser (with 56 intents + spoken numbers): p50 **`1,095.8 µs`** / p95 **`2,868.7 µs`**
+  - Action policy evaluation: p50 **`1.1 µs`** / p95 **`32.8 µs`**
+  - `CIPHER.exe --safe-mode` cold start to window ready: **`705.4 ms`**
+  - `CIPHER.exe --safe-mode` working set / private memory: **`148.34 MiB`** / **`65.39 MiB`** (`< 0.8 MiB` delta vs Stage 12)
+  - Self-contained offline `CIPHER.msi`: **`471.99 MiB`** (`494,912,398` bytes) — silent per-user install, bundled payload verification, self-contained `CIPHER.exe` launch, Stage 4 UIA check against installed `CIPHER.exe`, clean uninstall, and `%LocalAppData%\CIPHER` user-data preservation all **PASSED**.
+
