@@ -14,12 +14,16 @@
 ```text
 CIPHER.App (WPF, net10.0-windows10.0.19041.0)
   └─ PerMonitorV2 multi-DPI/multi-monitor shell, tray + global hotkey, settings UI,
+     ScreenWatchService (external foreground tracking + opt-in frozen-window/RAM watch),
      DPAPI key entry, --safe-mode
-     references Core, Actions, Browser, Voice, Memory, Delegation, Vision
+     references Core, Actions, Browser, Voice, Memory, Delegation, Vision, Brain
+
+CIPHER.Brain (net10.0) — HybridLocalBrain, EmbeddedNeuralIntentBrain, LocalSlmClient,
+  LocalSlmProcessManager (0 MB embedded NLU/planner + strict 127.0.0.1 GGUF/Ollama SLM)
 
 CIPHER.Core (net10.0) — deterministic kernel, no platform dependencies
-  ├─ DeterministicCommandParser / WakeWordDetector / TextMatching
-  ├─ DefaultActionPolicy (fail-closed) / PathSafety / ApplicationCatalog
+  ├─ DeterministicCommandParser / WakeWordDetector / SpokenNumberNormalizer / TextMatching
+  ├─ DefaultActionPolicy (fail-closed) / PathSafety / ApplicationCatalog / IInstalledAppCatalog
   ├─ TaskEngine (parse → policy → confirm → execute → verify → journal)
   ├─ WorkflowRunner / WorkflowSyntax (sequential multi-step workflows, stop-on-error)
   ├─ IslandWindowPlacement (multi-DPI & multi-monitor DIP geometry)
@@ -27,8 +31,10 @@ CIPHER.Core (net10.0) — deterministic kernel, no platform dependencies
   ├─ AuditLog (hash-chained, rotating) / SensitiveDataRedactor
   └─ BuiltInActionExecutor / AssistantSettings + JsonSettingsStore
 
-CIPHER.Actions (net10.0-windows) — WindowsActionExecutor, QuarantineService
-  (UI Automation, SendInput, lazy IVisionCaptureService OCR fallback, process/file ops)
+CIPHER.Actions (net10.0-windows) — WindowsActionExecutor, InstalledAppCatalog,
+  NativeAudioService (CoreAudio COM), SystemDiagnosticsService (Win32 health/EventLog/hung),
+  NativeDesktopService (window snap/min/max, GDI screenshots, STA clipboard, ms-settings:,
+  lock/sleep, bounded file search/read), QuarantineService (UI Automation, SendInput)
 
 CIPHER.Vision (net10.0-windows10.0.19041.0) — WindowsOcrVisionService, WindowBitmapCapture
   (lazy OS Windows.Media.Ocr + in-memory Win32 PrintWindow/BitBlt window capture)

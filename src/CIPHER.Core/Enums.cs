@@ -65,7 +65,24 @@ public enum IntentKind
     MovePath,
     CopyPath,
     RenamePath,
-    RunCommand
+    RunCommand,
+    ListInstalledApps,
+    SearchFiles,
+    FindAndOpenFile,
+    ReadTextFile,
+    ListOpenWindows,
+    InspectScreen,
+    WindowLayoutAction,
+    TakeScreenshot,
+    SetScreenWatch,
+    ControlAudio,
+    ReadClipboard,
+    SetClipboard,
+    SystemPowerSession,
+    OpenSystemSettings,
+    CheckSystemHealth,
+    ListTopProcesses,
+    CloseUnresponsiveApp
 }
 
 /// <summary>Terminal and intermediate status for a user task.</summary>

@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using CIPHER.Actions;
+using CIPHER.App.Services;
+using CIPHER.Brain;
 using CIPHER.Browser;
 using CIPHER.Core;
 using CIPHER.Delegation;
@@ -17,8 +19,14 @@ public sealed class MainWindowViewModel : ObservableObject
     private readonly ISettingsStore _settingsStore;
     private readonly IActionExecutor[] _executors;
     private readonly BrowserActionExecutor _browserExecutor;
+    private readonly InstalledAppCatalog _installedAppCatalog = new();
+    private readonly SystemDiagnosticsService _diagnosticsService = new();
+    private readonly ScreenWatchService _screenWatchService;
+    private readonly HybridLocalBrain _localBrain;
     private AssistantSettings _settings = new();
     private CancellationTokenSource? _cancellationTokenSource;
+    private string? _lastTargetSubject;
+    private string? _lastMatchedFilePath;
 
     private SqliteMemoryStore? _memoryStore;
     private MemoryCommandHandler? _memoryCommands;
@@ -32,6 +40,10 @@ public sealed class MainWindowViewModel : ObservableObject
     private string _aiBaseUrl = "https://api.openai.com/v1";
     private string _aiModel = "gpt-4o-mini";
     private string _apiKeyStatus = "No API key saved yet.";
+    private bool _localBrainEnabled = true;
+    private string _localBrainEndpoint = "http://127.0.0.1:11435/v1";
+    private string _localBrainModel = "local-slm";
+    private bool _screenWatchEnabled;
 
     private VoskMicrophoneListener? _voiceListener;
     private VoiceSession? _voiceSession;
@@ -61,6 +73,27 @@ public sealed class MainWindowViewModel : ObservableObject
     public MainWindowViewModel(ISettingsStore settingsStore)
     {
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
+        _screenWatchService = new ScreenWatchService(_diagnosticsService);
+        _screenWatchService.ProactiveAlertRaised += (_, alert) => PostToUi(() =>
+        {
+            AddConversation($"CIPHER: {alert}");
+            SpeakResultMessage(alert);
+        });
+        _screenWatchService.ActiveStateChanged += (_, watching) => PostToUi(() =>
+        {
+            if (_screenWatchEnabled != watching)
+            {
+                _screenWatchEnabled = watching;
+                OnPropertyChanged(nameof(ScreenWatchEnabled));
+            }
+        });
+
+        _localBrain = new HybridLocalBrain(
+            () => (
+                _settings.LocalBrainEnabled && !global::CIPHER.App.App.IsSafeMode,
+                _settings.LocalBrainEndpoint,
+                _settings.LocalBrainModel));
+
         // The browser session starts lazily on the first browser command and runs
         // headed in the app so the user can see and take over the page at any time.
         _browserExecutor = new BrowserActionExecutor(new BrowserSessionOptions { Headless = false });
@@ -73,7 +106,11 @@ public sealed class MainWindowViewModel : ObservableObject
                 appPathResolver: (name, cancellationToken) => _memoryStore is null
                     ? Task.FromResult<string?>(null)
                     : _memoryStore.GetAppPathAsync(name, cancellationToken),
-                visionService: new WindowsOcrVisionService()),
+                visionService: new WindowsOcrVisionService(),
+                installedAppCatalog: _installedAppCatalog,
+                diagnosticsService: _diagnosticsService,
+                screenWatchController: enable => _screenWatchService.SetActiveTracking(enable),
+                lastExternalWindowProvider: () => _screenWatchService.LastExternalWindowTitle),
             _browserExecutor,
             new DelegationActionExecutor(() => new AiDelegationOptions(
                 _settings.AiDelegationEnabled && !global::CIPHER.App.App.IsSafeMode,
@@ -260,12 +297,55 @@ public sealed class MainWindowViewModel : ObservableObject
         private set => SetProperty(ref _apiKeyStatus, value);
     }
 
+    public bool LocalBrainEnabled
+    {
+        get => _localBrainEnabled;
+        set => SetProperty(ref _localBrainEnabled, value);
+    }
+
+    public string LocalBrainEndpoint
+    {
+        get => _localBrainEndpoint;
+        set => SetProperty(ref _localBrainEndpoint, value ?? string.Empty);
+    }
+
+    public string LocalBrainModel
+    {
+        get => _localBrainModel;
+        set => SetProperty(ref _localBrainModel, value ?? string.Empty);
+    }
+
+    public bool ScreenWatchEnabled
+    {
+        get => _screenWatchEnabled;
+        set
+        {
+            if (SetProperty(ref _screenWatchEnabled, value))
+            {
+                var outcome = _screenWatchService.SetActiveTracking(value);
+                if (!outcome.Success)
+                {
+                    _screenWatchEnabled = false;
+                    OnPropertyChanged(nameof(ScreenWatchEnabled));
+                }
+
+                AddConversation($"CIPHER: {outcome.Message}");
+                ProgressText = outcome.Message;
+            }
+        }
+    }
+
+    public void SampleExternalWindow() => _screenWatchService.SampleCurrentForegroundWindow();
+
     public async Task InitializeAsync()
     {
         _settings = await _settingsStore.LoadAsync().ConfigureAwait(true);
         AlwaysOnTop = _settings.AlwaysOnTop;
         WakePhrase = _settings.WakePhrase;
         SpeechOutputEnabled = _settings.SpeechOutputEnabled;
+        LocalBrainEnabled = _settings.LocalBrainEnabled;
+        LocalBrainEndpoint = _settings.LocalBrainEndpoint;
+        LocalBrainModel = _settings.LocalBrainModel;
         AiDelegationEnabled = _settings.AiDelegationEnabled;
         AiBaseUrl = _settings.AiBaseUrl;
         AiModel = _settings.AiModel;
@@ -273,7 +353,7 @@ public sealed class MainWindowViewModel : ObservableObject
         if (global::CIPHER.App.App.IsSafeMode)
         {
             AddConversation(
-                "CIPHER: Safe mode is on (--safe-mode). External AI delegation and continuous wake " +
+                "CIPHER: Safe mode is on (--safe-mode). External AI delegation, background screen watch, and continuous wake " +
                 "listening are disabled for this session; typed commands, quarantine review, and " +
                 "'verify audit log' are available.");
             Audit("app.safe_mode", "CIPHER started with --safe-mode.");
@@ -354,12 +434,14 @@ public sealed class MainWindowViewModel : ObservableObject
         _cancellationTokenSource?.Cancel();
     }
 
-    /// <summary>Stops voice capture/speech and closes the lazily started browser session.</summary>
+    /// <summary>Stops voice capture/speech, screen watch, local brain, and the lazily started browser session.</summary>
     public async Task ShutdownAsync()
     {
         try
         {
             StopListening(processFlushed: false);
+            _screenWatchService.Dispose();
+            await _localBrain.DisposeAsync().ConfigureAwait(false);
             _voiceListener?.Dispose();
             _voiceListener = null;
             _speechSynthesizer?.Dispose();
@@ -370,7 +452,7 @@ public sealed class MainWindowViewModel : ObservableObject
         }
         catch (Exception)
         {
-            // Voice shutdown must never block application exit.
+            // Voice/brain shutdown must never block application exit.
         }
 
         try
@@ -523,7 +605,7 @@ public sealed class MainWindowViewModel : ObservableObject
         var parser = new DeterministicCommandParser(new WakeWordDetector(WakePhrase));
         var engine = new TaskEngine(
             parser,
-            new DefaultActionPolicy(),
+            new DefaultActionPolicy(_installedAppCatalog),
             _executors,
             new MessageBoxConfirmationService(),
             _memoryStore);
@@ -531,6 +613,44 @@ public sealed class MainWindowViewModel : ObservableObject
 
         try
         {
+            // If the text is not already an explicit workflow or direct deterministic grammar match,
+            // consult the offline Local AI Brain (Embedded NLU + optional loopback SLM) to translate
+            // natural speech, compound requests, or pronoun follow-ups into policy-checked commands.
+            if (!WorkflowSyntax.TryParseSteps(effectiveText, out _) &&
+                parser.Parse(effectiveText).Intent == IntentKind.Unknown &&
+                _settings.LocalBrainEnabled &&
+                !global::CIPHER.App.App.IsSafeMode)
+            {
+                var brainContext = new BrainContext(
+                    ActiveWindowTitle: _screenWatchService.LastExternalWindowTitle ?? _lastTargetSubject,
+                    ActiveProcessName: _screenWatchService.LastExternalProcessName,
+                    LastMatchedFilePath: _lastMatchedFilePath);
+
+                var resolution = await _localBrain.ResolveAsync(
+                    effectiveText,
+                    CommandContext.Current,
+                    brainContext,
+                    _cancellationTokenSource.Token).ConfigureAwait(true);
+
+                if (resolution.Kind == BrainResolutionKind.DirectAnswer &&
+                    !string.IsNullOrWhiteSpace(resolution.DirectResponse))
+                {
+                    AddConversation($"CIPHER ({resolution.EngineName}): {resolution.DirectResponse}");
+                    SpeakResultMessage(resolution.DirectResponse);
+                    StatusText = "Completed";
+                    ProgressValue = 100;
+                    ProgressText = resolution.DirectResponse;
+                    return;
+                }
+
+                if (resolution.Kind is BrainResolutionKind.SingleCommand or BrainResolutionKind.Workflow &&
+                    !string.IsNullOrWhiteSpace(resolution.ResolvedCommandText))
+                {
+                    AddConversation($"CIPHER Brain ({resolution.EngineName}): {resolution.ResolvedCommandText}");
+                    effectiveText = resolution.ResolvedCommandText;
+                }
+            }
+
             if (WorkflowSyntax.TryParseSteps(effectiveText, out var workflowSteps))
             {
                 var workflowRunner = new WorkflowRunner(engine);
@@ -552,6 +672,7 @@ public sealed class MainWindowViewModel : ObservableObject
                 ProgressText = firstLine;
                 foreach (var step in workflowResult.CompletedSteps)
                 {
+                    RememberSubjectFromResult(step.Result);
                     AuditTaskOutcome(step.Result);
                 }
 
@@ -561,6 +682,7 @@ public sealed class MainWindowViewModel : ObservableObject
             var result = await Task.Run(
                 () => engine.ExecuteTextAsync(effectiveText, CommandContext.Current, _cancellationTokenSource.Token));
 
+            RememberSubjectFromResult(result);
             var message = result.ActionResult?.Message ?? result.Policy.Reason;
             AddConversation($"CIPHER: {message}");
             SpeakResultMessage(message);
@@ -603,6 +725,36 @@ public sealed class MainWindowViewModel : ObservableObject
         }
     }
 
+    private void RememberSubjectFromResult(TaskExecutionResult result)
+    {
+        if (result.ActionResult?.Success != true)
+        {
+            return;
+        }
+
+        if (result.Command.Intent is IntentKind.OpenApplication or IntentKind.SwitchWindow or IntentKind.WindowLayoutAction &&
+            !string.IsNullOrWhiteSpace(result.Command.Target) &&
+            !string.Equals(result.Command.Target, "*", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(result.Command.Target, "__ACTIVE__", StringComparison.OrdinalIgnoreCase))
+        {
+            _lastTargetSubject = result.Command.Target;
+        }
+
+        if (result.ActionResult.Data is { } data)
+        {
+            if (data.TryGetValue("firstMatch", out var matchedFile) && !string.IsNullOrWhiteSpace(matchedFile))
+            {
+                _lastMatchedFilePath = matchedFile;
+            }
+            else if (result.Command.Intent == IntentKind.FindAndOpenFile &&
+                     data.TryGetValue("path", out var openedFile) &&
+                     !string.IsNullOrWhiteSpace(openedFile))
+            {
+                _lastMatchedFilePath = openedFile;
+            }
+        }
+    }
+
     private async Task SaveSettingsAsync()
     {
         _settings = _settings with
@@ -610,6 +762,9 @@ public sealed class MainWindowViewModel : ObservableObject
             WakePhrase = string.IsNullOrWhiteSpace(WakePhrase) ? "Hey CIPHER" : WakePhrase.Trim(),
             AlwaysOnTop = AlwaysOnTop,
             SpeechOutputEnabled = SpeechOutputEnabled,
+            LocalBrainEnabled = LocalBrainEnabled,
+            LocalBrainEndpoint = string.IsNullOrWhiteSpace(LocalBrainEndpoint) ? _settings.LocalBrainEndpoint : LocalBrainEndpoint.Trim(),
+            LocalBrainModel = string.IsNullOrWhiteSpace(LocalBrainModel) ? _settings.LocalBrainModel : LocalBrainModel.Trim(),
             AiDelegationEnabled = AiDelegationEnabled,
             AiBaseUrl = string.IsNullOrWhiteSpace(AiBaseUrl) ? _settings.AiBaseUrl : AiBaseUrl.Trim(),
             AiModel = string.IsNullOrWhiteSpace(AiModel) ? _settings.AiModel : AiModel.Trim()

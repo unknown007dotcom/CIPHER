@@ -141,6 +141,48 @@
                               IsChecked="{Binding SpeechOutputEnabled}"
                               Foreground="#E2E8F0"
                               Margin="10,4" />
+                    <CheckBox Content="Live screen &amp; PC health watch (alerts on frozen windows &amp; critical RAM)"
+                              IsChecked="{Binding ScreenWatchEnabled}"
+                              Foreground="#E2E8F0"
+                              Margin="10,4" />
+                    <CheckBox Content="Enable offline Local AI Brain (embedded NLU + optional loopback SLM)"
+                              IsChecked="{Binding LocalBrainEnabled}"
+                              Foreground="#E2E8F0"
+                              Margin="10,4" />
+                    <Grid Margin="10,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="130" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Local brain URL"
+                                   Foreground="#CBD5E1"
+                                   VerticalAlignment="Center" />
+                        <TextBox Grid.Column="1"
+                                 Text="{Binding LocalBrainEndpoint, UpdateSourceTrigger=PropertyChanged}"
+                                 Background="#020617"
+                                 Foreground="#F8FAFC"
+                                 BorderBrush="#334155"
+                                 Padding="6,4" />
+                    </Grid>
+                    <Grid Margin="10,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="130" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Local brain model"
+                                   Foreground="#CBD5E1"
+                                   VerticalAlignment="Center" />
+                        <TextBox Grid.Column="1"
+                                 Text="{Binding LocalBrainModel, UpdateSourceTrigger=PropertyChanged}"
+                                 Background="#020617"
+                                 Foreground="#F8FAFC"
+                                 BorderBrush="#334155"
+                                 Padding="6,4" />
+                    </Grid>
+                    <TextBlock Text="Local AI Brain never contacts the internet (loopback 127.0.0.1 / localhost only). Run stage-brain.bat to stage an optional ~1 GB GGUF model, or point Local brain URL to local Ollama (http://127.0.0.1:11434/v1)."
+                               Foreground="#93C5FD"
+                               Margin="10,2"
+                               TextWrapping="Wrap" />
                     <TextBlock Text="Voice runs fully offline (Vosk). Put the unzipped vosk-model-small-en-us-0.15 model in %LocalAppData%\CIPHER\models. Speech output needs eSpeak NG; when it is missing, CIPHER says so instead of failing silently."
                                Foreground="#CBD5E1"
                                Margin="10,4"

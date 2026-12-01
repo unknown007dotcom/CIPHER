@@ -96,6 +96,7 @@ public partial class MainWindow : Window
 
     private void ShowCipher()
     {
+        _viewModel.SampleExternalWindow();
         var wasHidden = !IsVisible;
         Show();
         if (WindowState == WindowState.Minimized)

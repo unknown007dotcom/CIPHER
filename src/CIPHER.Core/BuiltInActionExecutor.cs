@@ -23,8 +23,14 @@ public sealed class BuiltInActionExecutor : IActionExecutor
         var result = command.Intent switch
         {
             IntentKind.Help => ActionResult.Ok(
-                "Supported commands: open <app>, close <app>, switch to <window>, type <text>, " +
-                "press <keys>, read text in <window>, ocr window <window>, ocr <image-path>, verify <window> contains <text>, " +
+                "Supported commands: open <any installed app>, list installed apps [filter], close <app>, " +
+                "close unresponsive <app>, switch to <window>, list open windows, what is on my screen, " +
+                "start/stop screen tracking, minimize/maximize <window>, restore window <window>, " +
+                "snap <window> left/right, minimize all windows, take screenshot [to <path>], " +
+                "set volume to <0-100>, volume up/down, mute/unmute, open <wifi/bluetooth/sound/display/battery/storage/update> settings, " +
+                "lock pc, sleep pc, read clipboard, copy text <text> to clipboard, " +
+                "check system health, list top processes, find file <query> [in <folder>], find and open <query>, read file <path>, " +
+                "type <text>, press <keys>, read text in <window>, ocr window <window>, ocr <image-path>, verify <window> contains <text>, " +
                 "click <name> button in <window>, type <text> into <field> in <window>, " +
                 "open website <url>, read page text, browser click <name>, browser fill <field> with <text>, " +
                 "browser upload <file> to <field>, browser download <link>, " +

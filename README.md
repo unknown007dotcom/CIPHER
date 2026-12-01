@@ -7,11 +7,12 @@ interface, deterministic local commands, Windows automation, an explicit action-
 and a staged path toward voice, browser automation, external-AI delegation, persistent memory,
 and a real offline WiX MSI installer.
 
-> Current status: **Stages 1–12 implemented; Windows CI passing across unit tests, Notepad
+> Current status: **Stages 1–13 implemented; Windows CI passing across unit tests, Notepad
 > milestone, named-element targeting, browser automation (including multi-tab & verified file
-> upload), offline voice, kill/restart memory recovery, external-AI single & multi-step
-> workflow delegation, security-gate harnesses, offline Windows OCR / Vision fallback
-> (`CIPHER.VisionTest`), Stage 11 performance & footprint benchmarks (`CIPHER.Benchmark`),
+> upload), offline voice + phonetic/Jarvis wake aliases, kill/restart memory recovery,
+> external-AI single & multi-step workflow delegation, security-gate harnesses, offline Windows
+> OCR / Vision fallback (`CIPHER.VisionTest`), Local AI Brain + Windows Native PC Operator
+> (`CIPHER.BrainTest`), Stage 11 performance & footprint benchmarks (`CIPHER.Benchmark`),
 > and a CI-built `CIPHER.msi` (~472 MiB) verified end-to-end by `verify-offline-install.ps1`
 > (install, payload verification, self-contained launch, uninstall, and user-data preservation).**
 > Before tagging v1.0.0, physical interactive Windows 10/11 desktop sign-off is still recommended
@@ -49,8 +50,40 @@ and a real offline WiX MSI installer.
     Windows OCR (`Windows.Media.Ocr` + Win32 `PrintWindow` capture in `CIPHER.Vision`) when a
     custom-rendered window exposes no UI Automation text patterns; explicit offline OCR commands
     (`ocr "<image>"`, `ocr window <window>`) are also available;
-  - create/list/copy/move/rename files and folders;
-  - move deleted items to a reversible local quarantine instead of permanently deleting them.
+  - create/list/copy/move/rename files and folders, search user files across `Desktop`,
+    `Documents`, and `Downloads` (`find file <query>`, `find and open <query>`), and read local
+    UTF-8 text/config/log files (`read file <path>`);
+  - move deleted items to a reversible local quarantine instead of permanently deleting them;
+  - Windows native PC operator APIs (Stage 13):
+    - **Universal Installed-App Discovery (`InstalledAppCatalog`)**: discovers and launches
+      installed Start Menu `.lnk` shortcuts and Registry `App Paths` applications alongside the
+      built-in catalog (`list installed apps [matching <filter>]`, `open <any installed app>`);
+    - **Windows CoreAudio COM (`NativeAudioService`)**: hardware/mixer read-back verified
+      master volume and mute control (`set volume to 65`, `increase volume by 15`, `mute`,
+      `unmute`, `what is the volume`), including spoken English number words (`sixty five`);
+    - **Win32 Window Layout, Screen Awareness & Live Screen Watch (`NativeDesktopService`,
+      `ScreenWatchService`)**: `minimize`, `maximize`, `restore window`, `snap <window> left|right`,
+      `minimize all windows`, `list open windows`, `what is on my screen`, `take screenshot`,
+      and opt-in `start screen tracking` / `stop screen tracking` (alerts on frozen windows and
+      critical RAM pressure);
+    - **Native Win32 PC Health & Hung-App Diagnostics (`SystemDiagnosticsService`)**: `check system health`
+      and `list top processes` (`GlobalMemoryStatusEx`, `GetSystemTimes`, `IsHungAppWindow`,
+      `GetSystemPowerStatus`, `DriveInfo`, `NetworkInterface`, `EventLogReader`), plus
+      confirmation-gated `close unresponsive <app>` (verified hung-only; refuses to force-kill
+      healthy responsive windows);
+    - **Clipboard, Power & Settings (`NativeDesktopService`)**: `read clipboard`,
+      `copy <text> to clipboard`, `open <wifi|bluetooth|sound|display|...> settings`, and
+      confirmation-gated `lock pc` / `put computer to sleep`.
+- Lightweight Offline Local AI Brain (Stage 13, `CIPHER.Brain`):
+  - Two-tier 100% local brain translating casual spoken/typed requests, compound multi-step
+    voice instructions (`"Hey Jarvis, set volume to forty percent and then launch Calculator and check system health"`),
+    and deictic references (`"snap this window left"`, `"read that file"`) into policy-checked
+    CIPHER commands and workflows;
+  - Tier 1 (`EmbeddedNeuralIntentBrain`) runs in `< 1 ms` with 0 MB external weights; Tier 2
+    (`LocalSlmClient` + `LocalSlmProcessManager`) connects strictly over loopback
+    (`127.0.0.1` / `localhost` / `::1`) to a local quantized `.gguf` `llama-server.exe` (staged
+    via `stage-brain.bat`, unloaded after 5 minutes idle) or local Ollama, rejecting any
+    off-device URL or shell hallucination.
 - Multi-step deterministic workflows (`WorkflowRunner`): run `workflow: step1 ; step2 ; step3`
   (up to 10 steps) where every step undergoes full deterministic parsing, fail-closed policy
   checks, per-step confirmation when required, and independent verification, stopping immediately
@@ -119,6 +152,30 @@ Examples:
 
 ```text
 open Notepad
+list installed apps matching studio
+find file budget.xlsx in Downloads
+find and open quarterly-report.pdf
+read file C:\Temp\cipher-note.txt
+what is on my screen
+list open windows
+minimize Notepad
+maximize active window
+snap Notepad left
+minimize all windows
+take a screenshot
+start screen tracking
+stop screen tracking
+set volume to sixty five
+increase volume by 15
+mute audio
+unmute speakers
+read clipboard
+copy deployment ready to clipboard
+open bluetooth settings
+check system health
+list top processes
+close unresponsive Notepad
+lock pc
 close Notepad
 switch to Notepad
 type Hello from CIPHER

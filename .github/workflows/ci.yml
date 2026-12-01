@@ -139,6 +139,13 @@ jobs:
           ./src/CIPHER.VisionTest/bin/Release/net10.0-windows10.0.19041.0/CIPHER.VisionTest.exe
           if ($LASTEXITCODE -ne 0) { throw "Stage 12 vision harness failed with exit code $LASTEXITCODE." }
 
+      - name: Run Stage 13 local AI brain + Windows native operator harness
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          ./src/CIPHER.BrainTest/bin/Release/net10.0-windows10.0.19041.0/CIPHER.BrainTest.exe
+          if ($LASTEXITCODE -ne 0) { throw "Stage 13 brain/operator harness failed with exit code $LASTEXITCODE." }
+
       - name: Download Vosk test model (Stage 6)
         continue-on-error: true
         timeout-minutes: 5

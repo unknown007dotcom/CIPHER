@@ -18,6 +18,13 @@ public sealed class DefaultActionPolicy : IActionPolicy
         ".scr"
     };
 
+    private readonly IInstalledAppCatalog? _installedAppCatalog;
+
+    public DefaultActionPolicy(IInstalledAppCatalog? installedAppCatalog = null)
+    {
+        _installedAppCatalog = installedAppCatalog;
+    }
+
     public PolicyDecision Evaluate(ParsedCommand command, CommandContext context)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -117,6 +124,20 @@ public sealed class DefaultActionPolicy : IActionPolicy
 
                 if (application is null)
                 {
+                    var discovered = _installedAppCatalog?.Resolve(command.Target);
+                    if (discovered is not null)
+                    {
+                        return discovered.IsSensitive
+                            ? Allow(
+                                RiskLevel.High,
+                                requiresConfirmation: true,
+                                $"'{discovered.DisplayName}' can change system state and requires confirmation.")
+                            : Allow(
+                                RiskLevel.Low,
+                                requiresConfirmation: false,
+                                $"Launching installed application '{discovered.DisplayName}' ({discovered.Source}) is permitted.");
+                    }
+
                     // Unknown names are resolved by the Windows shell, which can find more
                     // than the user may expect (PATH entries, registered handlers). Ask first.
                     return Allow(
@@ -309,6 +330,83 @@ public sealed class DefaultActionPolicy : IActionPolicy
                     requiresConfirmation: true,
                     "Restoring moves a quarantined item back to its original location (never overwriting an existing file) and requires confirmation.");
 
+            case IntentKind.ReadTextFile:
+                if (string.IsNullOrWhiteSpace(command.Target))
+                {
+                    return Block(RiskLevel.Low, "No text file path was supplied.");
+                }
+
+                if (IsCipherSecretOrAuditFile(command.Target, context.WorkingDirectory))
+                {
+                    return Block(RiskLevel.Critical, "CIPHER internal secret, database, and audit files cannot be read through file commands.");
+                }
+
+                return Allow(RiskLevel.Low, false, "Reading a local user text file is a read-only local operation.");
+
+            case IntentKind.SearchFiles:
+                if (!string.IsNullOrWhiteSpace(command.SecondaryTarget) &&
+                    IsCipherSecretOrAuditFile(command.SecondaryTarget, context.WorkingDirectory))
+                {
+                    return Block(RiskLevel.Critical, "Searching inside CIPHER internal secret/audit folders is blocked.");
+                }
+
+                return Allow(RiskLevel.Low, false, "Searching user files is a read-only local operation.");
+
+            case IntentKind.FindAndOpenFile:
+                if (!string.IsNullOrWhiteSpace(command.Target) &&
+                    PrivilegedExtensions.Contains(Path.GetExtension(PathSafety.Unquote(command.Target))))
+                {
+                    return Allow(
+                        RiskLevel.High,
+                        requiresConfirmation: true,
+                        "Searching for and launching an executable or script requires explicit confirmation.");
+                }
+
+                return Allow(RiskLevel.Medium, false, "Finding and opening a matching user document in its registered default app is permitted.");
+
+            case IntentKind.TakeScreenshot:
+                if (!string.IsNullOrWhiteSpace(command.Target))
+                {
+                    if (PathSafety.IsProtectedPath(command.Target, out var ssReason, context.WorkingDirectory))
+                    {
+                        return Block(RiskLevel.Medium, ssReason);
+                    }
+
+                    if (IsCipherSecretOrAuditFile(command.Target, context.WorkingDirectory))
+                    {
+                        return Block(RiskLevel.Critical, "Screenshots cannot overwrite CIPHER internal secret or audit files.");
+                    }
+                }
+
+                return Allow(RiskLevel.Low, false, "Saving a local screenshot on this PC is permitted.");
+
+            case IntentKind.WindowLayoutAction:
+                return string.Equals(command.Argument, "minimize-all", StringComparison.OrdinalIgnoreCase)
+                    ? Allow(RiskLevel.Medium, false, "Minimizing all open windows is reversible.")
+                    : Allow(RiskLevel.Low, false, "Minimizing, maximizing, restoring, or snapping a window is reversible.");
+
+            case IntentKind.SystemPowerSession:
+                return Allow(
+                    RiskLevel.High,
+                    requiresConfirmation: true,
+                    $"'{command.Target}' interrupts the active Windows session and requires explicit confirmation.");
+
+            case IntentKind.CloseUnresponsiveApp:
+                return Allow(
+                    RiskLevel.High,
+                    requiresConfirmation: true,
+                    $"Terminating frozen application '{command.Target}' may discard unsaved work and requires explicit confirmation.");
+
+            case IntentKind.ControlAudio:
+            case IntentKind.OpenSystemSettings:
+            case IntentKind.ReadClipboard:
+            case IntentKind.SetClipboard:
+            case IntentKind.SetScreenWatch:
+            case IntentKind.ListInstalledApps:
+            case IntentKind.ListOpenWindows:
+            case IntentKind.InspectScreen:
+            case IntentKind.CheckSystemHealth:
+            case IntentKind.ListTopProcesses:
             case IntentKind.SwitchWindow:
             case IntentKind.ReadWebPage:
             case IntentKind.BrowserListTabs:
@@ -323,7 +421,7 @@ public sealed class DefaultActionPolicy : IActionPolicy
             case IntentKind.GetTime:
             case IntentKind.GetDate:
             case IntentKind.GetSystemInfo:
-                return Allow(RiskLevel.Low, false, "This is a read-only or navigation action.");
+                return Allow(RiskLevel.Low, false, "This is a read-only, audio, settings, or navigation action.");
 
             default:
                 return Block(command.Risk, $"Intent '{command.Intent}' is not enabled.");

@@ -236,6 +236,46 @@ public static class PathSafety
                     StringComparison.OrdinalIgnoreCase));
     }
 
+    public static bool IsCipherSecretOrAuditFile(string? path, out string reason, string? workingDirectory = null)
+    {
+        reason = string.Empty;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(localAppData))
+        {
+            return false;
+        }
+
+        try
+        {
+            var fullPath = NormalizePath(path, workingDirectory);
+            var cipherRoot = Path.Combine(localAppData, "CIPHER");
+            if (!IsSameOrDescendant(fullPath, cipherRoot))
+            {
+                return false;
+            }
+
+            var resultsDir = Path.Combine(cipherRoot, "Results");
+            var downloadsDir = Path.Combine(cipherRoot, "Downloads");
+            if (IsStrictDescendant(fullPath, resultsDir) || IsStrictDescendant(fullPath, downloadsDir))
+            {
+                return false;
+            }
+
+            reason = $"'{fullPath}' is inside CIPHER's internal secret/audit storage and cannot be accessed through file commands.";
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            reason = $"The path is invalid: {ex.Message}";
+            return true;
+        }
+    }
+
     private static string TrimSeparator(string path)
     {
         return path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);

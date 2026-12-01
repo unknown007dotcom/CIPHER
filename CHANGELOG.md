@@ -9,6 +9,25 @@ once the first tested release exists.
 
 ### Added
 
+- Stage 13 Local AI Brain & Windows Native PC Operator (`src/CIPHER.Brain`, `src/CIPHER.BrainTest`,
+  `InstalledAppCatalog`, `NativeAudioService`, `SystemDiagnosticsService`, `NativeDesktopService`,
+  `ScreenWatchService`, `SpokenNumberNormalizer`, `stage-brain.bat`):
+  - Two-tier 100% offline local AI brain (`HybridLocalBrain`) combining sub-millisecond
+    `EmbeddedNeuralIntentBrain` (natural speech normalization, deictic window/file context, and
+    multi-clause compound workflow planning) with strict loopback-only (`127.0.0.1` / `localhost`)
+    `LocalSlmClient` + `LocalSlmProcessManager` (optional quantized `.gguf` `llama-server.exe`
+    with CPU AVX2 guard and 5-minute idle unload, or local Ollama).
+  - Phonetic Vosk wake-phrase tolerance (`Hey CIPHER`, `Hey Cypher`, `Hey Safer`, `OK CIPHER`,
+    `Hey Jarvis`, `Jarvis`) and spoken English number parser (`zero`–`one hundred`, ordinals).
+  - Universal Windows installed-app discovery (`InstalledAppCatalog`: Start Menu `.lnk` +
+    Registry `App Paths` + built-in catalog, marking admin/shell utilities `IsSensitive = true`),
+    CoreAudio COM master volume/mute (`IMMDeviceEnumerator`/`IAudioEndpointVolume`), Win32
+    `GlobalMemoryStatusEx`/`GetSystemTimes`/`IsHungAppWindow`/`GetSystemPowerStatus`/Event Log
+    diagnostics (`check system health`, `list top processes`, hung-verified `close unresponsive <app>`),
+    Win32 window minimize/maximize/restore/snap, GDI PNG screenshots, STA clipboard read/write,
+    `ms-settings:` deep links, confirmation-gated `LockWorkStation`/`SetSuspendState`, bounded
+    user-folder file search/open (`EXECUTABLE_MATCH_BLOCKED` bare-name spoofing guard), local
+    UTF-8 text file reading, and opt-in `ScreenWatchService` background window/health monitoring.
 - Stage 12 offline Vision / OCR fallback (`src/CIPHER.Vision`, `src/CIPHER.VisionTest`):
   OS-provided WinRT `Windows.Media.Ocr` + Win32 `PrintWindow`/`BitBlt` in-memory capture, loaded
   lazily with zero idle RAM overhead and zero network access. `read window` and `verify ... contains`

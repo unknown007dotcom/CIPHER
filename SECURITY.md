@@ -51,6 +51,18 @@ Include:
 - Offline OCR (`CIPHER.Vision`) uses the local OS `Windows.Media.Ocr` engine exclusively in memory
   (never uploading screenshots or image files externally) and refuses to read CIPHER's own secret
   or audit files.
+- Local AI Brain (`CIPHER.Brain`) enforces a strict loopback boundary (`127.0.0.1`, `::1`, or
+  `localhost`) in `LocalSlmClient.IsLoopbackEndpoint` — off-device URLs are refused without
+  sending a single byte. Every command or compound workflow emitted by `CIPHER.Brain` is
+  re-parsed by `DeterministicCommandParser`, rejects `RunCommand`, and passes through
+  `DefaultActionPolicy` and `IConfirmationService`.
+- Native PC operator guards (Stage 13): `close unresponsive <app>` requires user confirmation AND
+  verifies `IsHungAppWindow` / `!Process.Responding` before terminating (refusing to force-kill
+  responsive windows); `lock pc` and `sleep pc` require confirmation; admin/shell shortcuts
+  discovered in Start Menu or Registry (`InstalledAppCatalog`) are marked `IsSensitive` and
+  require confirmation; `find and open <bare-name>` refuses to launch an executable/script match
+  on disk (`EXECUTABLE_MATCH_BLOCKED`) unless the executable extension was explicitly specified
+  and confirmed; `ScreenWatchService` and `LocalBrain` are disabled in `--safe-mode`.
 
 ## Audit, recovery, and safe mode (Stage 9)
 

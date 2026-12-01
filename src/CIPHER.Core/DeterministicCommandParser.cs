@@ -60,7 +60,287 @@ public sealed class DeterministicCommandParser : ICommandParser
             return Create(original, commandText, IntentKind.GetSystemInfo, summary: "Get system information", confidence: 0.98);
         }
 
+        if (IsMatch(matchText, "^(?:check\\s+(?:system|pc|computer)\\s+(?:health|status|issues?)|diagnose\\s+(?:my\\s+)?(?:pc|system|computer)|(?:system|pc)\\s+(?:health|diagnostics?|status)|any\\s+(?:system|pc)\\s+issues?)$"))
+        {
+            return Create(original, commandText, IntentKind.CheckSystemHealth, summary: "Run live PC health and issue diagnostics", confidence: 0.98);
+        }
+
+        if (IsMatch(matchText, "^(?:(?:list|show)\\s+(?:top|heavy|running)\\s+processes|what(?:'s| is)\\s+using\\s+(?:my\\s+)?(?:ram|memory|cpu)|top\\s+(?:cpu|ram|memory)\\s+processes)$"))
+        {
+            return Create(original, commandText, IntentKind.ListTopProcesses, summary: "List top CPU and RAM consuming processes", confidence: 0.97);
+        }
+
+        if (IsMatch(matchText, "^(?:what(?:'s| is)\\s+on\\s+(?:my\\s+)?screen|(?:describe|inspect|analyze|read)\\s+(?:my\\s+|the\\s+)?(?:screen|active\\s+window|current\\s+window)|screen\\s+summary)$"))
+        {
+            return Create(original, commandText, IntentKind.InspectScreen, summary: "Inspect the active window and open screen state", confidence: 0.97);
+        }
+
+        if (IsMatch(matchText, "^(?:(?:list|show)\\s+(?:all\\s+)?(?:open\\s+)?windows|what\\s+windows\\s+are\\s+open|open\\s+windows)$"))
+        {
+            return Create(original, commandText, IntentKind.ListOpenWindows, summary: "List all open desktop windows", confidence: 0.97);
+        }
+
+        if (IsMatch(matchText, "^(?:(?:start|enable|turn\\s+on|begin)\\s+(?:ongoing\\s+|live\\s+)?(?:screen|system)\\s+(?:tracking|watch(?:ing)?|monitoring)|watch\\s+(?:my\\s+)?screen)$"))
+        {
+            return Create(original, commandText, IntentKind.SetScreenWatch, argument: "start", summary: "Enable live screen and system-issue watch", confidence: 0.97);
+        }
+
+        if (IsMatch(matchText, "^(?:(?:stop|disable|turn\\s+off|end)\\s+(?:ongoing\\s+|live\\s+)?(?:screen|system)\\s+(?:tracking|watch(?:ing)?|monitoring)|stop\\s+watching\\s+(?:my\\s+)?screen)$"))
+        {
+            return Create(original, commandText, IntentKind.SetScreenWatch, argument: "stop", summary: "Stop live screen and system-issue watch", confidence: 0.97);
+        }
+
+        if (IsMatch(matchText, "^(?:read\\s+(?:the\\s+)?clipboard|what(?:'s| is)\\s+(?:in|on)\\s+(?:my\\s+|the\\s+)?clipboard|show\\s+clipboard)$"))
+        {
+            return Create(original, commandText, IntentKind.ReadClipboard, summary: "Read current text from the Windows clipboard", confidence: 0.96);
+        }
+
+        if (IsMatch(matchText, "^(?:mute|mute\\s+(?:audio|volume|sound|speakers?)|silence\\s+(?:audio|sound|volume))$"))
+        {
+            return Create(original, commandText, IntentKind.ControlAudio, target: "mute", risk: RiskLevel.Low, summary: "Mute system master audio", confidence: 0.97);
+        }
+
+        if (IsMatch(matchText, "^(?:unmute|unmute\\s+(?:audio|volume|sound|speakers?))$"))
+        {
+            return Create(original, commandText, IntentKind.ControlAudio, target: "unmute", risk: RiskLevel.Low, summary: "Unmute system master audio", confidence: 0.97);
+        }
+
+        if (IsMatch(matchText, "^(?:volume\\s+up|(?:increase|raise|turn\\s+up)\\s+(?:the\\s+)?(?:volume|sound|audio)|louder)$"))
+        {
+            return Create(original, commandText, IntentKind.ControlAudio, target: "up", argument: "10", risk: RiskLevel.Low, summary: "Increase system volume by 10%", confidence: 0.96);
+        }
+
+        if (IsMatch(matchText, "^(?:volume\\s+down|(?:decrease|lower|turn\\s+down)\\s+(?:the\\s+)?(?:volume|sound|audio)|quieter)$"))
+        {
+            return Create(original, commandText, IntentKind.ControlAudio, target: "down", argument: "10", risk: RiskLevel.Low, summary: "Decrease system volume by 10%", confidence: 0.96);
+        }
+
+        if (IsMatch(matchText, "^(?:get\\s+volume|what(?:'s| is)\\s+(?:the\\s+|my\\s+)?volume|volume\\s+level)$"))
+        {
+            return Create(original, commandText, IntentKind.ControlAudio, target: "status", risk: RiskLevel.Low, summary: "Check current system volume and mute state", confidence: 0.96);
+        }
+
+        if (IsMatch(matchText, "^(?:lock\\s+(?:my\\s+|the\\s+)?(?:pc|computer|screen|workstation)|lock\\s+windows)$"))
+        {
+            return Create(original, commandText, IntentKind.SystemPowerSession, target: "lock", risk: RiskLevel.High, summary: "Lock this Windows workstation", confidence: 0.97);
+        }
+
+        if (IsMatch(matchText, "^(?:sleep\\s+(?:my\\s+|the\\s+)?(?:pc|computer)|put\\s+(?:my\\s+|the\\s+)?(?:pc|computer|laptop)\\s+to\\s+sleep|suspend\\s+(?:pc|computer))$"))
+        {
+            return Create(original, commandText, IntentKind.SystemPowerSession, target: "sleep", risk: RiskLevel.High, summary: "Put this PC to sleep", confidence: 0.97);
+        }
+
+        if (IsMatch(matchText, "^(?:minimize\\s+all(?:\\s+windows)?|show\\s+desktop)$"))
+        {
+            return Create(original, commandText, IntentKind.WindowLayoutAction, target: "*", argument: "minimize-all", risk: RiskLevel.Medium, summary: "Minimize all open windows", confidence: 0.96);
+        }
+
         Match match;
+
+        match = Match(matchText, "^(?:(?<dir>increase|raise|turn\\s+up|decrease|lower|turn\\s+down)\\s+(?:the\\s+)?(?:volume|sound|audio)|volume\\s+(?<dir>up|down))\\s+by\\s+(?<step>[0-9]{1,3}|[a-zA-Z\\-\\s]+?)(?:\\s*%|\\s+percent)?$");
+        if (match.Success && SpokenNumberNormalizer.TryParseZeroToHundred(match.Groups["step"].Value, out var stepPct) && stepPct >= 1)
+        {
+            var rawDir = match.Groups["dir"].Value.ToLowerInvariant();
+            var isUp = rawDir.Contains("increase", StringComparison.Ordinal) ||
+                       rawDir.Contains("raise", StringComparison.Ordinal) ||
+                       rawDir.Contains("up", StringComparison.Ordinal);
+            return Create(
+                original,
+                commandText,
+                IntentKind.ControlAudio,
+                target: isUp ? "up" : "down",
+                argument: stepPct.ToString(),
+                risk: RiskLevel.Low,
+                summary: $"{(isUp ? "Increase" : "Decrease")} system volume by {stepPct}%",
+                confidence: 0.97);
+        }
+
+        match = Match(matchText, "^(?:set\\s+(?:the\\s+)?(?:volume|sound|audio)\\s+(?:to\\s+)?|volume\\s+(?:to\\s+)?)(?<level>[0-9]{1,3}|[a-zA-Z\\-\\s]+?)(?:\\s*%|\\s+percent)?$");
+        if (match.Success && SpokenNumberNormalizer.TryParseZeroToHundred(match.Groups["level"].Value, out var volumePercent))
+        {
+            return Create(
+                original,
+                commandText,
+                IntentKind.ControlAudio,
+                target: "set",
+                argument: volumePercent.ToString(),
+                risk: RiskLevel.Low,
+                summary: $"Set system volume to {volumePercent}%",
+                confidence: 0.97);
+        }
+
+        match = Match(matchText, "^(?:take|capture|save)\\s+(?:a\\s+)?screenshot(?:\\s+(?:to|as|in)\\s+(?<path>.+))?$");
+        if (match.Success)
+        {
+            var outPath = match.Groups["path"].Success ? CleanPathTarget(match.Groups["path"].Value) : null;
+            return Create(
+                original,
+                commandText,
+                IntentKind.TakeScreenshot,
+                target: string.IsNullOrWhiteSpace(outPath) ? null : outPath,
+                risk: RiskLevel.Low,
+                summary: outPath is null ? "Capture a desktop screenshot" : $"Capture a desktop screenshot to {outPath}",
+                confidence: 0.96);
+        }
+
+        match = Match(commandText, "^(?:copy\\s+(?:text\\s+)?(?<text>.+?)\\s+to\\s+(?:the\\s+)?clipboard|set\\s+clipboard\\s+(?:to\\s+)?(?<text>.+))$");
+        if (match.Success)
+        {
+            var clipText = PathSafety.Unquote(match.Groups["text"].Value.Trim());
+            return Create(
+                original,
+                commandText,
+                IntentKind.SetClipboard,
+                argument: clipText,
+                risk: RiskLevel.Low,
+                summary: "Copy text to the Windows clipboard",
+                confidence: 0.96);
+        }
+
+        match = Match(matchText, "^(?:list|show)\\s+installed\\s+(?:apps|applications|programs)(?:\\s+(?:matching|for|named)\\s+(?<filter>.+))?$");
+        if (match.Success)
+        {
+            var filter = match.Groups["filter"].Success ? CleanTarget(match.Groups["filter"].Value) : null;
+            return Create(
+                original,
+                commandText,
+                IntentKind.ListInstalledApps,
+                target: string.IsNullOrWhiteSpace(filter) ? null : filter,
+                summary: filter is null ? "List installed applications" : $"Search installed applications for '{filter}'",
+                confidence: 0.96);
+        }
+
+        match = Match(matchText, "^find\\s+(?:installed\\s+)?(?:app|application|program)\\s+(?<filter>.+)$");
+        if (match.Success)
+        {
+            var filter = CleanTarget(match.Groups["filter"].Value);
+            return Create(
+                original,
+                commandText,
+                IntentKind.ListInstalledApps,
+                target: filter,
+                summary: $"Search installed applications for '{filter}'",
+                confidence: 0.96);
+        }
+
+        match = Match(commandText, "^(?:find\\s+and\\s+open|search\\s+and\\s+open|open\\s+file\\s+(?:named|matching|called))\\s+(?<query>.+?)(?:\\s+(?:in|inside|from|under)\\s+(?<folder>.+))?$");
+        if (match.Success)
+        {
+            var query = CleanPathTarget(match.Groups["query"].Value);
+            var folder = match.Groups["folder"].Success ? CleanPathTarget(match.Groups["folder"].Value) : null;
+            return Create(
+                original,
+                commandText,
+                IntentKind.FindAndOpenFile,
+                target: query,
+                secondaryTarget: folder,
+                risk: RiskLevel.Medium,
+                summary: $"Find and open file matching '{query}'",
+                confidence: 0.95);
+        }
+
+        match = Match(commandText, "^(?:find|search|locate)\\s+files?(?:\\s+(?:for|named|matching|called))?\\s+(?<query>.+?)(?:\\s+(?:in|inside|from|under)\\s+(?<folder>.+))?$");
+        if (match.Success)
+        {
+            var query = CleanPathTarget(match.Groups["query"].Value);
+            var folder = match.Groups["folder"].Success ? CleanPathTarget(match.Groups["folder"].Value) : null;
+            return Create(
+                original,
+                commandText,
+                IntentKind.SearchFiles,
+                target: query,
+                secondaryTarget: folder,
+                summary: folder is null ? $"Search user files for '{query}'" : $"Search '{folder}' for '{query}'",
+                confidence: 0.96);
+        }
+
+        match = Match(commandText, "^(?:read|cat|view)\\s+(?:the\\s+)?(?:text\\s+)?file\\s+(?<path>.+)$");
+        if (match.Success)
+        {
+            var filePath = CleanPathTarget(match.Groups["path"].Value);
+            return Create(
+                original,
+                commandText,
+                IntentKind.ReadTextFile,
+                target: filePath,
+                summary: $"Read local text file '{filePath}'",
+                confidence: 0.96);
+        }
+
+        match = Match(matchText, "^(?<verb>minimize|maximize)\\s+(?:the\\s+)?(?<target>.+)$");
+        if (match.Success)
+        {
+            var verb = match.Groups["verb"].Value.ToLowerInvariant();
+            var target = CleanTarget(match.Groups["target"].Value);
+            return Create(
+                original,
+                commandText,
+                IntentKind.WindowLayoutAction,
+                target: target,
+                argument: verb,
+                risk: RiskLevel.Low,
+                summary: $"{char.ToUpperInvariant(verb[0])}{verb[1..]} '{target}'",
+                confidence: 0.95);
+        }
+
+        match = Match(matchText, "^restore\\s+window\\s+(?:the\\s+)?(?<target>.+)$");
+        if (match.Success)
+        {
+            var target = CleanTarget(match.Groups["target"].Value);
+            return Create(
+                original,
+                commandText,
+                IntentKind.WindowLayoutAction,
+                target: target,
+                argument: "restore",
+                risk: RiskLevel.Low,
+                summary: $"Restore window '{target}'",
+                confidence: 0.96);
+        }
+
+        match = Match(matchText, "^snap\\s+(?:window\\s+)?(?:the\\s+)?(?<target>.+?)\\s+(?:to\\s+(?:the\\s+)?)?(?<side>left|right)$");
+        if (match.Success)
+        {
+            var target = CleanTarget(match.Groups["target"].Value);
+            var side = match.Groups["side"].Value.ToLowerInvariant();
+            return Create(
+                original,
+                commandText,
+                IntentKind.WindowLayoutAction,
+                target: target,
+                argument: $"snap-{side}",
+                risk: RiskLevel.Low,
+                summary: $"Snap '{target}' to the {side} half of the screen",
+                confidence: 0.96);
+        }
+
+        match = Match(matchText, "^(?:close|end|terminate)\\s+(?:unresponsive|frozen|not\\s+responding|hung)\\s+(?:app(?:lication)?\\s+|window\\s+)?(?<target>.+)$");
+        if (match.Success)
+        {
+            var target = CleanTarget(match.Groups["target"].Value);
+            return Create(
+                original,
+                commandText,
+                IntentKind.CloseUnresponsiveApp,
+                target: target,
+                risk: RiskLevel.High,
+                summary: $"Terminate frozen/unresponsive application '{target}'",
+                confidence: 0.96);
+        }
+
+        match = Match(matchText, "^(?:open|show)\\s+(?:windows\\s+)?(?<section>wifi|wi-fi|network|bluetooth|sound|audio|display|screen|battery|power|storage|windows\\s+update|update|installed\\s+apps|apps|privacy|taskbar|night\\s+light)\\s+settings$|^open\\s+windows\\s+update$");
+        if (match.Success)
+        {
+            var section = match.Groups["section"].Success ? match.Groups["section"].Value.Trim().ToLowerInvariant() : "windows update";
+            return Create(
+                original,
+                commandText,
+                IntentKind.OpenSystemSettings,
+                target: section,
+                risk: RiskLevel.Low,
+                summary: $"Open Windows '{section}' settings",
+                confidence: 0.97);
+        }
 
         match = Match(commandText, "^(?:run|execute)\\s+(?:command|cmd)\\s*[:\\-]?\\s*(?<target>.+)$");
         if (match.Success)
@@ -367,10 +647,10 @@ public sealed class DeterministicCommandParser : ICommandParser
                 confidence: 0.96);
         }
 
-        match = Match(matchText, "^(?:(?:browser\\s+)?(?:switch\\s+to|focus|activate|select)\\s+(?:browser\\s+)?tab\\s+#?(?<index>\\d+)|browser\\s+tab\\s+#?(?<index>\\d+))$");
-        if (match.Success)
+        match = Match(matchText, "^(?:(?:browser\\s+)?(?:switch\\s+to|focus|activate|select)\\s+(?:browser\\s+)?tab\\s+#?(?<index>\\d+|[a-zA-Z]+)|browser\\s+tab\\s+#?(?<index>\\d+|[a-zA-Z]+))$");
+        if (match.Success && SpokenNumberNormalizer.TryParseZeroToHundred(match.Groups["index"].Value, out var parsedTab) && parsedTab >= 1)
         {
-            var tabNumber = match.Groups["index"].Value;
+            var tabNumber = parsedTab.ToString();
             return Create(
                 original,
                 commandText,
@@ -406,10 +686,22 @@ public sealed class DeterministicCommandParser : ICommandParser
                 confidence: 0.96);
         }
 
-        match = Match(matchText, "^(?:browser\\s+)?close\\s+(?:the\\s+)?(?:current\\s+|active\\s+)?(?:browser\\s+)?tab(?:\\s+#?(?<index>\\d+))?$");
+        match = Match(matchText, "^(?:browser\\s+)?close\\s+(?:the\\s+)?(?:current\\s+|active\\s+)?(?:browser\\s+)?tab(?:\\s+#?(?<index>\\d+|[a-zA-Z]+))?$");
         if (match.Success)
         {
-            var tabNumber = match.Groups["index"].Success ? match.Groups["index"].Value : null;
+            string? tabNumber = null;
+            if (match.Groups["index"].Success)
+            {
+                if (!SpokenNumberNormalizer.TryParseZeroToHundred(match.Groups["index"].Value, out var closeIdx) || closeIdx < 1)
+                {
+                    tabNumber = match.Groups["index"].Value;
+                }
+                else
+                {
+                    tabNumber = closeIdx.ToString();
+                }
+            }
+
             return Create(
                 original,
                 commandText,
