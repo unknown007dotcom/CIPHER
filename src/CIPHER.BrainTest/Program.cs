@@ -234,6 +234,7 @@ internal static class Program
         {
             _failed++;
             Console.WriteLine($"[FAIL] {name} ({detail})");
+            Console.WriteLine($"::error title=Stage13 Check Failed::{name} ({detail})");
         }
     }
 

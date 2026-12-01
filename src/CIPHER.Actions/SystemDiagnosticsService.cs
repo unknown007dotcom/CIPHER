@@ -252,7 +252,7 @@ public sealed class SystemDiagnosticsService
         var normalized = query.Trim().ToLowerInvariant();
 
         var windows = EnumerateVisibleWindows()
-            .Where(w => w.ProcessId != currentPid &&
+            .Where(w => !(w.ProcessId == currentPid && string.Equals(w.Title, "CIPHER", StringComparison.OrdinalIgnoreCase)) &&
                         (w.Title.Contains(normalized, StringComparison.OrdinalIgnoreCase) ||
                          w.ProcessName.Contains(normalized, StringComparison.OrdinalIgnoreCase)))
             .ToList();
@@ -260,6 +260,11 @@ public sealed class SystemDiagnosticsService
         var hungWindow = windows.FirstOrDefault(w => w.IsHung);
         if (hungWindow is not null)
         {
+            if (hungWindow.ProcessId == currentPid)
+            {
+                return (false, false, "CIPHER will not terminate its own host process.");
+            }
+
             try
             {
                 using var proc = Process.GetProcessById(hungWindow.ProcessId);

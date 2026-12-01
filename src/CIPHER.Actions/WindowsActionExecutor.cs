@@ -1392,12 +1392,12 @@ public sealed class WindowsActionExecutor : IActionExecutor
             if (!string.IsNullOrWhiteSpace(lastExternalTitle))
             {
                 targetWindow = visibleWindows.FirstOrDefault(w =>
-                    w.ProcessId != Environment.ProcessId &&
+                    !IsCipherShellWindow(w) &&
                     w.Title.Contains(lastExternalTitle, StringComparison.OrdinalIgnoreCase));
             }
 
-            targetWindow ??= visibleWindows.FirstOrDefault(w => w.ProcessId != Environment.ProcessId && !w.IsMinimized)
-                          ?? visibleWindows.FirstOrDefault(w => w.ProcessId != Environment.ProcessId);
+            targetWindow ??= visibleWindows.FirstOrDefault(w => !IsCipherShellWindow(w) && !w.IsMinimized)
+                          ?? visibleWindows.FirstOrDefault(w => !IsCipherShellWindow(w));
         }
         else
         {
@@ -1431,9 +1431,8 @@ public sealed class WindowsActionExecutor : IActionExecutor
 
     private ActionResult ListOpenWindows()
     {
-        var currentPid = Environment.ProcessId;
         var windows = _diagnosticsService.EnumerateVisibleWindows()
-            .Where(w => w.ProcessId != currentPid)
+            .Where(w => !IsCipherShellWindow(w))
             .ToList();
 
         if (windows.Count == 0)
@@ -1462,9 +1461,8 @@ public sealed class WindowsActionExecutor : IActionExecutor
 
     private ActionResult InspectScreen(CancellationToken cancellationToken)
     {
-        var currentPid = Environment.ProcessId;
         var windows = _diagnosticsService.EnumerateVisibleWindows()
-            .Where(w => w.ProcessId != currentPid)
+            .Where(w => !IsCipherShellWindow(w))
             .ToList();
 
         if (windows.Count == 0)
@@ -1889,6 +1887,12 @@ public sealed class WindowsActionExecutor : IActionExecutor
         return ActionResult.Fail(
             outcome.Message,
             outcome.FoundButResponsive ? "APPLICATION_STILL_RESPONSIVE" : "UNRESPONSIVE_APP_NOT_FOUND");
+    }
+
+    private static bool IsCipherShellWindow(SystemDiagnosticsService.NativeWindowSnapshot window)
+    {
+        return window.ProcessId == Environment.ProcessId &&
+               string.Equals(window.Title, "CIPHER", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string NormalizePath(string path, CommandContext context)
