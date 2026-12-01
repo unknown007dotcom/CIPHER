@@ -100,34 +100,34 @@ public sealed class Stage13BrainAndOperatorTests
 
         // Normal discovered app launches without confirmation.
         var openBlender = policy.Evaluate(_parser.Parse("open Blender", _context), _context);
-        Assert.True(openBlender.Allowed);
+        Assert.True(openBlender.IsAllowed);
         Assert.Equal(RiskLevel.Low, openBlender.Risk);
         Assert.False(openBlender.RequiresConfirmation);
 
         // Sensitive shell/admin tool discovered in Start Menu requires explicit confirmation.
         var openGitBash = policy.Evaluate(_parser.Parse("open Git Bash", _context), _context);
-        Assert.True(openGitBash.Allowed);
+        Assert.True(openGitBash.IsAllowed);
         Assert.Equal(RiskLevel.High, openGitBash.Risk);
         Assert.True(openGitBash.RequiresConfirmation);
 
         // Terminating an unresponsive app and locking/sleeping always require confirmation.
         var killHung = policy.Evaluate(_parser.Parse("close unresponsive Notepad", _context), _context);
-        Assert.True(killHung.Allowed);
+        Assert.True(killHung.IsAllowed);
         Assert.Equal(RiskLevel.High, killHung.Risk);
         Assert.True(killHung.RequiresConfirmation);
 
         var lockPc = policy.Evaluate(_parser.Parse("lock pc", _context), _context);
-        Assert.True(lockPc.Allowed);
+        Assert.True(lockPc.IsAllowed);
         Assert.Equal(RiskLevel.High, lockPc.Risk);
         Assert.True(lockPc.RequiresConfirmation);
 
         // Find-and-open requires confirmation on executable extensions, not on plain documents.
         var findPdf = policy.Evaluate(_parser.Parse("find and open invoice.pdf", _context), _context);
-        Assert.True(findPdf.Allowed);
+        Assert.True(findPdf.IsAllowed);
         Assert.False(findPdf.RequiresConfirmation);
 
         var findPs1 = policy.Evaluate(_parser.Parse("find and open deploy.ps1", _context), _context);
-        Assert.True(findPs1.Allowed);
+        Assert.True(findPs1.IsAllowed);
         Assert.Equal(RiskLevel.High, findPs1.Risk);
         Assert.True(findPs1.RequiresConfirmation);
 
@@ -137,7 +137,7 @@ public sealed class Stage13BrainAndOperatorTests
         {
             var secretAuditPath = Path.Combine(localAppData, "CIPHER", "audit.jsonl");
             var readAudit = policy.Evaluate(_parser.Parse($"read file \"{secretAuditPath}\"", _context), _context);
-            Assert.False(readAudit.Allowed);
+            Assert.False(readAudit.IsAllowed);
         }
     }
 

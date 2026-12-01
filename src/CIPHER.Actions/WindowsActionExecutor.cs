@@ -1401,9 +1401,10 @@ public sealed class WindowsActionExecutor : IActionExecutor
         }
         else
         {
+            var nonEmptySpec = targetSpec!;
             targetWindow = visibleWindows.FirstOrDefault(w =>
-                w.Title.Contains(targetSpec, StringComparison.OrdinalIgnoreCase) ||
-                w.ProcessName.Contains(targetSpec, StringComparison.OrdinalIgnoreCase));
+                w.Title.Contains(nonEmptySpec, StringComparison.OrdinalIgnoreCase) ||
+                w.ProcessName.Contains(nonEmptySpec, StringComparison.OrdinalIgnoreCase));
         }
 
         if (targetWindow is null)

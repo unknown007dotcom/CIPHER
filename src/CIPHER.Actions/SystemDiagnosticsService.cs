@@ -48,7 +48,7 @@ public sealed class SystemDiagnosticsService
         var foreground = GetForegroundWindow();
         var results = new List<NativeWindowSnapshot>();
 
-        EnumWindows((hwnd, _) =>
+        EnumWindows((hwnd, lParam) =>
         {
             if (!IsWindowVisible(hwnd))
             {
