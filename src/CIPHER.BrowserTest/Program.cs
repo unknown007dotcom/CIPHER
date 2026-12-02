@@ -36,6 +36,8 @@ internal static class Program
             <input id="email" name="email" type="email" />
             <label for="nickname">Nickname</label>
             <input id="nickname" name="nickname" type="password" />
+            <label for="attachment">Attachment</label>
+            <input id="attachment" name="attachment" type="file" />
             <button id="submit" type="submit">Submit registration</button>
           </form>
           <div id="confirmation" role="status"></div>
@@ -96,10 +98,12 @@ internal static class Program
             DownloadsDirectory = downloadsDirectory
         });
         var browserExecutor = new BrowserActionExecutor(session);
+        var confirmation = new ScriptedConfirmationService();
         var engine = new TaskEngine(
             new DeterministicCommandParser(),
             new DefaultActionPolicy(),
-            new IActionExecutor[] { new BuiltInActionExecutor(), browserExecutor });
+            new IActionExecutor[] { new BuiltInActionExecutor(), browserExecutor },
+            confirmation);
 
         try
         {
@@ -136,17 +140,24 @@ internal static class Program
                 pageText.Contains("ada@example.com", StringComparison.Ordinal),
                 $"Page text begins: {Truncate(pageText, 160)}");
 
-            // 6. Tabs: open details in a new tab, then switch back.
-            await session.NewTabAsync($"{baseUrl}/details");
-            var tabs = await session.ListTabsAsync();
+            // 6. Tabs: open details in a new tab, list, switch back, and close via TaskEngine commands.
+            var newTab = await engine.ExecuteTextAsync($"browser new tab {baseUrl}/details");
+            var listTabs = await engine.ExecuteTextAsync("browser list tabs");
             var detailsTitle = await session.GetTitleAsync();
-            await session.SwitchToTabAsync(0);
+            var switchTab = await engine.ExecuteTextAsync("switch to tab 1");
             var backTitle = await session.GetTitleAsync();
-            Report("Multi-tab open and switch back",
-                tabs.Count == 2 &&
+            var closeTab = await engine.ExecuteTextAsync("browser close tab 2");
+            var remainingTabs = await session.ListTabsAsync();
+            Report("Multi-tab open, list, switch, and close via commands",
+                newTab.Status == CipherTaskStatus.Succeeded &&
+                listTabs.Status == CipherTaskStatus.Succeeded &&
+                (listTabs.ActionResult?.Message.Contains("2 browser tab(s) open") ?? false) &&
+                switchTab.Status == CipherTaskStatus.Succeeded &&
+                closeTab.Status == CipherTaskStatus.Succeeded &&
                 detailsTitle == "CIPHER Test Details" &&
-                backTitle == "CIPHER Browser Test Form",
-                $"Tabs: {tabs.Count}; details title: '{detailsTitle}'; back title: '{backTitle}'.");
+                backTitle == "CIPHER Browser Test Form" &&
+                remainingTabs.Count == 1,
+                $"List: '{listTabs.ActionResult?.Message}'; details title: '{detailsTitle}'; back title: '{backTitle}'; remaining: {remainingTabs.Count}.");
 
             // 7. Download a file and verify its contents.
             await session.OpenAsync($"{baseUrl}/download");
@@ -158,6 +169,37 @@ internal static class Program
             Report("Download file and verify contents",
                 download.Status == CipherTaskStatus.Succeeded && downloadContentOk,
                 download.ActionResult?.Message ?? download.Policy.Reason);
+
+            // 7b. File upload requires per-file confirmation, verifies DOM files[0].name on approval,
+            //     and blocks CIPHER's own secret/audit files.
+            Directory.CreateDirectory(downloadsDirectory);
+            var uploadFilePath = Path.Combine(downloadsDirectory, "upload-sample.txt");
+            await File.WriteAllTextAsync(uploadFilePath, "CIPHER verified upload payload.");
+            await session.OpenAsync($"{baseUrl}/form");
+
+            confirmation.ApproveNext = false;
+            var deniedUpload = await engine.ExecuteTextAsync($"browser upload \"{uploadFilePath}\" to Attachment");
+            Report("Denied confirmation cancels file upload",
+                deniedUpload.Status == CipherTaskStatus.Cancelled && confirmation.PromptCount == 1,
+                deniedUpload.ActionResult?.Message ?? deniedUpload.Policy.Reason);
+
+            confirmation.ApproveNext = true;
+            var approvedUpload = await engine.ExecuteTextAsync($"browser upload \"{uploadFilePath}\" to Attachment");
+            var uploadedName = approvedUpload.ActionResult?.Data?.TryGetValue("fileName", out var fn) == true ? fn : string.Empty;
+            Report("Confirmed file upload verifies DOM attachment",
+                approvedUpload.Status == CipherTaskStatus.Succeeded &&
+                approvedUpload.ActionResult?.Verified == true &&
+                uploadedName == "upload-sample.txt",
+                approvedUpload.ActionResult?.Message ?? approvedUpload.Policy.Reason);
+
+            var secretPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "CIPHER",
+                "ai-api-key.dpapi");
+            var blockedUpload = await engine.ExecuteTextAsync($"browser upload \"{secretPath}\" to Attachment");
+            Report("Policy blocks secret file upload",
+                blockedUpload.Status == CipherTaskStatus.Blocked,
+                blockedUpload.Policy.Reason);
 
             // 8. Policy: credential fields and non-http schemes are blocked.
             var fillPassword = await engine.ExecuteTextAsync("browser fill Password with hunter2");
@@ -316,5 +358,20 @@ internal static class Program
             : $"::error title=CIPHER Stage 5 browser automation::FAIL - failed steps: {failedNames}");
 
         return allPassed ? 0 : 1;
+    }
+
+    private sealed class ScriptedConfirmationService : IConfirmationService
+    {
+        public bool ApproveNext { get; set; }
+        public int PromptCount { get; private set; }
+
+        public Task<bool> ConfirmAsync(
+            ParsedCommand command,
+            PolicyDecision decision,
+            CancellationToken cancellationToken = default)
+        {
+            PromptCount++;
+            return Task.FromResult(ApproveNext);
+        }
     }
 }

@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
@@ -23,6 +23,8 @@
     <ProjectReference Include="..\CIPHER.Voice\CIPHER.Voice.csproj" />
     <ProjectReference Include="..\CIPHER.Memory\CIPHER.Memory.csproj" />
     <ProjectReference Include="..\CIPHER.Delegation\CIPHER.Delegation.csproj" />
+    <ProjectReference Include="..\CIPHER.Vision\CIPHER.Vision.csproj" />
+    <ProjectReference Include="..\CIPHER.Brain\CIPHER.Brain.csproj" />
   </ItemGroup>
 
 </Project>

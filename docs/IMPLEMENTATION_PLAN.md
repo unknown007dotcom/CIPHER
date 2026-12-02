@@ -92,7 +92,8 @@ Implemented foundation:
   semantic activation patterns, toggle-state verification, and credential-field refusal.
   Verified end-to-end by the Stage 4 harness (Calculator + CIPHER's own window) in
   GitHub-hosted Windows CI; see `docs/TEST_REPORT_STAGE4.md`.
-- [ ] Command disambiguation prompts (multiple equally scored element matches).
+- [x] Command disambiguation prompts: multiple equally scored distinct partial-name element
+  matches fail safe with `ELEMENT_AMBIGUOUS` and list candidate names instead of clicking blindly.
 
 Exit gate: parser/policy regression suite passes and ambiguous commands do not execute blindly.
 
@@ -221,14 +222,13 @@ release).
 
 ### Stage 11 — Performance and release
 
-Measure, do not estimate:
+Measure, do not estimate (`src/CIPHER.Benchmark` + `benchmark.bat`, executed in CI):
 
-- Idle/normal/maximum RAM.
-- Idle CPU.
-- Memory retrieval latency.
-- Simple command latency.
-- Application launch overhead.
-- Installer size and install time.
+- [x] Automated benchmark harness measuring managed heap delta, parser/policy/TaskEngine
+  latencies, SQLite alias/app-path/history retrieval, audit-chain verification, `CIPHER.exe`
+  cold startup + idle RAM/CPU, and `CIPHER.msi` size + silent install/uninstall timings
+  (`artifacts/benchmark-report.md` and `artifacts/benchmark-report.json`).
+- [ ] Interactive physical-hardware Windows 10/11 benchmark run and clean-VM release sign-off.
 
 Exit gate: publish only with verified artifacts, hashes, test results, benchmark report,
 changelog, dependency manifest, and license notices.

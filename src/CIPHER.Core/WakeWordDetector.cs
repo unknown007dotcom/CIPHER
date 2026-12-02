@@ -29,19 +29,49 @@ public sealed class WakeWordDetector
             return new WakeWordResult(false, string.Empty, original);
         }
 
-        var escapedPhrase = Regex.Escape(Phrase);
-        var match = Regex.Match(
-            original,
-            $"^\\s*{escapedPhrase}(?:\\s*[:,\\-]\\s*|\\s+|$)",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-        if (!match.Success)
+        foreach (var candidate in GetCandidatePhrases())
         {
-            return new WakeWordResult(false, original, original);
+            var escapedPhrase = Regex.Escape(candidate);
+            var match = Regex.Match(
+                original,
+                $"^\\s*{escapedPhrase}(?:\\s*[:,\\-]\\s*|\\s+|$)",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+            if (match.Success)
+            {
+                var command = original[match.Length..].Trim();
+                return new WakeWordResult(true, command, original);
+            }
         }
 
-        var command = original[match.Length..].Trim();
-        return new WakeWordResult(true, command, original);
+        return new WakeWordResult(false, original, original);
+    }
+
+    private IEnumerable<string> GetCandidatePhrases()
+    {
+        var parts = Phrase
+            .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var part in parts)
+        {
+            yield return part;
+
+            if (string.Equals(part, "Hey CIPHER", StringComparison.OrdinalIgnoreCase))
+            {
+                // Offline Vosk STT phonetic variants + natural Jarvis wake aliases.
+                yield return "Hey Cypher";
+                yield return "Hey Safer";
+                yield return "Hey Sifer";
+                yield return "OK CIPHER";
+                yield return "Okay CIPHER";
+                yield return "Hey Jarvis";
+                yield return "Jarvis";
+            }
+            else if (string.Equals(part, "Hey Jarvis", StringComparison.OrdinalIgnoreCase))
+            {
+                yield return "Jarvis";
+                yield return "OK Jarvis";
+            }
+        }
     }
 
     public static string NormalizeWhitespace(string? value)

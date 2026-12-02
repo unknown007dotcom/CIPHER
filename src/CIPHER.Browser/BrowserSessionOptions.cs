@@ -49,6 +49,9 @@ public sealed record BrowserSessionOptions
 /// <summary>Information about one open browser tab.</summary>
 public sealed record BrowserTabInfo(int Index, string Title, string Url, bool IsActive);
 
+/// <summary>Outcome of closing a browser tab.</summary>
+public sealed record BrowserCloseTabOutcome(int ClosedIndex, string ClosedUrl, int RemainingTabs, string? ActiveUrl);
+
 /// <summary>Outcome of a browser click, including whether it navigated.</summary>
 public sealed record BrowserClickOutcome(string Target, string UrlBefore, string UrlAfter)
 {
@@ -61,6 +64,14 @@ public sealed record BrowserFillOutcome(string Target, string Value, string? Rea
     public bool Verified =>
         ReadBack is not null &&
         string.Equals(ReadBack, Value, StringComparison.Ordinal);
+}
+
+/// <summary>Outcome of attaching a local file to a browser file input.</summary>
+public sealed record BrowserUploadOutcome(string Target, string FilePath, string? AttachedFileName)
+{
+    public bool Verified =>
+        AttachedFileName is not null &&
+        string.Equals(AttachedFileName, Path.GetFileName(FilePath), StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>URL normalization shared by commands and the session.</summary>

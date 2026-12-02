@@ -25,7 +25,10 @@ public sealed class CipherBrowserSession : IAsyncDisposable
 
     public BrowserSessionOptions Options => _options;
 
-    public string? CurrentUrl => _activePage?.Url;
+    public string? CurrentUrl =>
+        _browser is { IsConnected: true } && _activePage is { IsClosed: false }
+            ? _activePage.Url
+            : null;
 
     public async Task OpenAsync(string url, CancellationToken cancellationToken = default)
     {
@@ -115,6 +118,32 @@ public sealed class CipherBrowserSession : IAsyncDisposable
         return new BrowserFillOutcome(target, value, readBack);
     }
 
+    public async Task<BrowserUploadOutcome> UploadFileAsync(
+        string target,
+        string filePath,
+        CancellationToken cancellationToken = default)
+    {
+        var page = await RequirePageAsync(cancellationToken).ConfigureAwait(false);
+        var locator = await ResolveFileInputAsync(page, target).ConfigureAwait(false)
+                      ?? throw new BrowserElementNotFoundException(target);
+
+        await locator.SetInputFilesAsync(filePath).ConfigureAwait(false);
+
+        string? attachedName;
+        try
+        {
+            attachedName = await locator
+                .EvaluateAsync<string?>("el => el.files && el.files.length > 0 ? el.files[0].name : null")
+                .ConfigureAwait(false);
+        }
+        catch (PlaywrightException)
+        {
+            attachedName = null;
+        }
+
+        return new BrowserUploadOutcome(target, filePath, attachedName);
+    }
+
     public async Task<string> DownloadAsync(string target, CancellationToken cancellationToken = default)
     {
         var page = await RequirePageAsync(cancellationToken).ConfigureAwait(false);
@@ -185,6 +214,57 @@ public sealed class CipherBrowserSession : IAsyncDisposable
         await _activePage.BringToFrontAsync().ConfigureAwait(false);
     }
 
+    public async Task<BrowserCloseTabOutcome> CloseTabAsync(int? index = null, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var livePages = _pages.Where(page => !page.IsClosed).ToList();
+        if (livePages.Count == 0)
+        {
+            throw new InvalidOperationException("No browser tabs are open.");
+        }
+
+        int targetIndex;
+        if (index is null)
+        {
+            var activeIndex = _activePage is null
+                ? -1
+                : livePages.FindIndex(page => ReferenceEquals(page, _activePage));
+            targetIndex = activeIndex >= 0 ? activeIndex : livePages.Count - 1;
+        }
+        else
+        {
+            if (index.Value < 0 || index.Value >= livePages.Count)
+            {
+                throw new ArgumentOutOfRangeException(nameof(index), $"Only {livePages.Count} tab(s) are open.");
+            }
+
+            targetIndex = index.Value;
+        }
+
+        var targetPage = livePages[targetIndex];
+        var closedUrl = targetPage.Url;
+        await targetPage.CloseAsync().ConfigureAwait(false);
+
+        var remaining = _pages.Where(page => !page.IsClosed).ToList();
+        _activePage = remaining.Count == 0
+            ? null
+            : remaining[Math.Min(targetIndex, remaining.Count - 1)];
+
+        if (_activePage is not null)
+        {
+            try
+            {
+                await _activePage.BringToFrontAsync().ConfigureAwait(false);
+            }
+            catch (PlaywrightException)
+            {
+                // Bringing a tab to the front is best-effort.
+            }
+        }
+
+        return new BrowserCloseTabOutcome(targetIndex, closedUrl, remaining.Count, _activePage?.Url);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed)
@@ -237,9 +317,14 @@ public sealed class CipherBrowserSession : IAsyncDisposable
     private async Task StartAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_context is not null)
+        if (_context is not null && _browser is { IsConnected: true })
         {
             return;
+        }
+
+        if (_context is not null || _browser is not null || _playwright is not null)
+        {
+            await ResetDisconnectedStateAsync().ConfigureAwait(false);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -260,10 +345,48 @@ public sealed class CipherBrowserSession : IAsyncDisposable
             Headless = _options.Headless,
             ExecutablePath = string.IsNullOrWhiteSpace(_options.ExecutablePath) ? null : _options.ExecutablePath
         }).ConfigureAwait(false);
+        _browser.Disconnected += (_, _) =>
+        {
+            _activePage = null;
+        };
         _context = await _browser.NewContextAsync(new BrowserNewContextOptions
         {
             AcceptDownloads = true
         }).ConfigureAwait(false);
+    }
+
+    private async Task ResetDisconnectedStateAsync()
+    {
+        try
+        {
+            if (_context is not null)
+            {
+                await _context.CloseAsync().ConfigureAwait(false);
+            }
+        }
+        catch (PlaywrightException)
+        {
+            // Already closed.
+        }
+
+        try
+        {
+            if (_browser is not null)
+            {
+                await _browser.CloseAsync().ConfigureAwait(false);
+            }
+        }
+        catch (PlaywrightException)
+        {
+            // Already disconnected.
+        }
+
+        _playwright?.Dispose();
+        _context = null;
+        _browser = null;
+        _playwright = null;
+        _pages.Clear();
+        _activePage = null;
     }
 
     private void RegisterPage(IPage page)
@@ -307,6 +430,45 @@ public sealed class CipherBrowserSession : IAsyncDisposable
             };
 
         return await FirstUsableAsync(candidates).ConfigureAwait(false);
+    }
+
+    private async Task<ILocator?> ResolveFileInputAsync(IPage page, string target)
+    {
+        var safeToken = target.Replace("'", string.Empty, StringComparison.Ordinal)
+                              .Replace("\"", string.Empty, StringComparison.Ordinal);
+        var candidates = IsSelectorLike(target)
+            ? new[] { page.Locator(target) }
+            : new[]
+            {
+                page.GetByLabel(target, new PageGetByLabelOptions { Exact = false }).First,
+                page.Locator($"input[type='file'][name='{safeToken}']"),
+                page.Locator($"input[type='file'][aria-label*='{safeToken}' i]"),
+                page.Locator(target)
+            };
+
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                if (await candidate.CountAsync().ConfigureAwait(false) == 0)
+                {
+                    continue;
+                }
+
+                var first = candidate.First;
+                var typeAttr = await first.GetAttributeAsync("type").ConfigureAwait(false);
+                if (string.Equals(typeAttr, "file", StringComparison.OrdinalIgnoreCase))
+                {
+                    return first;
+                }
+            }
+            catch (PlaywrightException)
+            {
+                // Try the next locator strategy.
+            }
+        }
+
+        return null;
     }
 
     private static async Task<ILocator?> FirstUsableAsync(IEnumerable<ILocator> candidates)

@@ -45,6 +45,24 @@ Include:
 - Browser automation uses ephemeral, CIPHER-managed sessions; CIPHER does not read,
   store, or replay the user's browser passwords/cookies, and it does not automate
   CAPTCHA, MFA, or login challenges.
+- Browser file uploads (`browser upload "<file>" to <field>`) always require explicit per-file
+  user confirmation before attaching a local file, and policy blocks Windows system locations as
+  well as CIPHER's own secret, settings, database, quarantine, and audit files.
+- Offline OCR (`CIPHER.Vision`) uses the local OS `Windows.Media.Ocr` engine exclusively in memory
+  (never uploading screenshots or image files externally) and refuses to read CIPHER's own secret
+  or audit files.
+- Local AI Brain (`CIPHER.Brain`) enforces a strict loopback boundary (`127.0.0.1`, `::1`, or
+  `localhost`) in `LocalSlmClient.IsLoopbackEndpoint` — off-device URLs are refused without
+  sending a single byte. Every command or compound workflow emitted by `CIPHER.Brain` is
+  re-parsed by `DeterministicCommandParser`, rejects `RunCommand`, and passes through
+  `DefaultActionPolicy` and `IConfirmationService`.
+- Native PC operator guards (Stage 13): `close unresponsive <app>` requires user confirmation AND
+  verifies `IsHungAppWindow` / `!Process.Responding` before terminating (refusing to force-kill
+  responsive windows); `lock pc` and `sleep pc` require confirmation; admin/shell shortcuts
+  discovered in Start Menu or Registry (`InstalledAppCatalog`) are marked `IsSensitive` and
+  require confirmation; `find and open <bare-name>` refuses to launch an executable/script match
+  on disk (`EXECUTABLE_MATCH_BLOCKED`) unless the executable extension was explicitly specified
+  and confirmed; `ScreenWatchService` and `LocalBrain` are disabled in `--safe-mode`.
 
 ## Audit, recovery, and safe mode (Stage 9)
 

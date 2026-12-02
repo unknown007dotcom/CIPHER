@@ -101,15 +101,15 @@ jobs:
           if errorlevel 1 exit /b 1
           exit /b 0
 
-      - name: Validate package.bat gate
+      - name: Validate package.bat fail-closed dependency gate
         shell: cmd
         run: |
           call package.bat Release
           if not errorlevel 1 (
-            echo package.bat unexpectedly succeeded before the offline installer stage was complete.
+            echo package.bat unexpectedly succeeded without staged offline dependencies.
             exit /b 1
           )
-          echo package.bat correctly refused to create an installer before Stage 10 dependencies were ready.
+          echo package.bat correctly refused to create an MSI before offline dependencies were staged.
           exit /b 0
 
       - name: Run Notepad milestone harness (experimental, non-interactive session)
@@ -120,15 +120,31 @@ jobs:
       - name: Run Stage 4 element targeting harness (experimental, non-interactive session)
         continue-on-error: true
         timeout-minutes: 3
-        run: ./src/CIPHER.MilestoneTest/bin/Release/net10.0-windows/CIPHER.MilestoneTest.exe stage4 --app ./src/CIPHER.App/bin/Release/net10.0-windows/win-x64/CIPHER.exe
+        run: ./src/CIPHER.MilestoneTest/bin/Release/net10.0-windows/CIPHER.MilestoneTest.exe stage4 --app ./src/CIPHER.App/bin/Release/net10.0-windows10.0.19041.0/win-x64/CIPHER.exe
 
       - name: Install Playwright Chromium for Stage 5 harness
         run: pwsh src/CIPHER.BrowserTest/bin/Release/net10.0/playwright.ps1 install chromium
 
-      - name: Run Stage 5 browser harness (experimental, local test pages)
-        continue-on-error: true
+      - name: Run Stage 5 browser harness (local test pages, multi-tab, verified upload/download)
         timeout-minutes: 5
-        run: ./src/CIPHER.BrowserTest/bin/Release/net10.0/CIPHER.BrowserTest.exe
+        shell: pwsh
+        run: |
+          ./src/CIPHER.BrowserTest/bin/Release/net10.0/CIPHER.BrowserTest.exe
+          if ($LASTEXITCODE -ne 0) { throw "Stage 5 browser harness failed with exit code $LASTEXITCODE." }
+
+      - name: Run Stage 12 offline vision / OCR harness (PNG OCR + UIA-less window fallback)
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          ./src/CIPHER.VisionTest/bin/Release/net10.0-windows10.0.19041.0/CIPHER.VisionTest.exe
+          if ($LASTEXITCODE -ne 0) { throw "Stage 12 vision harness failed with exit code $LASTEXITCODE." }
+
+      - name: Run Stage 13 local AI brain + Windows native operator harness
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          ./src/CIPHER.BrainTest/bin/Release/net10.0-windows10.0.19041.0/CIPHER.BrainTest.exe
+          if ($LASTEXITCODE -ne 0) { throw "Stage 13 brain/operator harness failed with exit code $LASTEXITCODE." }
 
       - name: Download Vosk test model (Stage 6)
         continue-on-error: true
@@ -314,20 +330,40 @@ jobs:
           }
           Write-Host "MSI payload verified under $installDir"
 
-      - name: Install and uninstall CIPHER.msi (Stage 10)
+      - name: Verify offline MSI install, self-contained launch, and uninstall (Stage 10)
         timeout-minutes: 10
         shell: pwsh
         run: |
-          $install = Start-Process msiexec.exe -ArgumentList "/i `"$PWD\artifacts\CIPHER.msi`" /qn /norestart" -Wait -PassThru
-          if ($install.ExitCode -ne 0) { throw "MSI install failed with exit code $($install.ExitCode)." }
-          $exe = Join-Path $env:LOCALAPPDATA "CIPHERProgram\CIPHER.exe"
-          if (-not (Test-Path $exe)) { throw "Installed CIPHER.exe not found at $exe" }
-          $shortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\CIPHER.lnk"
-          if (-not (Test-Path $shortcut)) { throw "Start menu shortcut not found at $shortcut" }
-          Write-Host "Installed CIPHER verified; uninstalling."
-          $uninstall = Start-Process msiexec.exe -ArgumentList "/x `"$PWD\artifacts\CIPHER.msi`" /qn /norestart" -Wait -PassThru
-          if ($uninstall.ExitCode -ne 0) { throw "MSI uninstall failed with exit code $($uninstall.ExitCode)." }
-          if (Test-Path (Join-Path $env:LOCALAPPDATA "CIPHERProgram")) { throw "CIPHERProgram folder remained after uninstall." }
+          ./scripts/verify-offline-install.ps1 `
+            -MsiPath ./artifacts/CIPHER.msi `
+            -MilestoneHarness ./src/CIPHER.MilestoneTest/bin/Release/net10.0-windows/CIPHER.MilestoneTest.exe
+
+      - name: Run Stage 11 performance & footprint benchmark
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          ./src/CIPHER.Benchmark/bin/Release/net10.0/CIPHER.Benchmark.exe `
+            --app ./src/CIPHER.App/bin/Release/net10.0-windows10.0.19041.0/win-x64/CIPHER.exe `
+            --msi ./artifacts/CIPHER.msi `
+            --install-ms $env:CIPHER_MSI_INSTALL_MS `
+            --uninstall-ms $env:CIPHER_MSI_UNINSTALL_MS `
+            --markdown ./artifacts/benchmark-report.md `
+            --json ./artifacts/benchmark-report.json
+          if ($LASTEXITCODE -ne 0) { throw "Stage 11 benchmark harness failed with exit code $LASTEXITCODE." }
+          if (Test-Path ./artifacts/benchmark-report.md) {
+            "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            Get-Content ./artifacts/benchmark-report.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
+      - name: Upload Stage 11 benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: CIPHER-benchmark-report
+          path: |
+            artifacts/benchmark-report.md
+            artifacts/benchmark-report.json
+            artifacts/CIPHER.msi.sha256
+          if-no-files-found: error
 
       - name: Publish Windows x64 app (framework-dependent validation build)
         run: >-

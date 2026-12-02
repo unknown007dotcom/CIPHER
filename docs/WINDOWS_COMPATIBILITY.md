@@ -13,11 +13,16 @@ unless separately tested.
 
 ## Runtime and API notes
 
-- The application targets .NET 10 and `net10.0-windows` for WPF and Windows automation.
-- WPF, UI Automation, Windows Graphics Capture, and Windows.Media.Ocr behavior must be tested on
-  both Windows 10 and Windows 11 before release.
+- The application shell and offline OCR module target `net10.0-windows10.0.19041.0` (Windows 10
+  version 2004 / build 19041 and Windows 11 x64), while core UI Automation/Voice libraries target
+  `net10.0-windows`.
+- Offline OCR (`CIPHER.Vision`) uses the built-in OS `Windows.Media.Ocr` engine (`en-US` or user
+  profile recognizer language packs) and degrades gracefully with an explanatory message if no
+  Windows OCR language pack is installed.
 - The application manifest requests `asInvoker`; CIPHER must not silently elevate.
-- Long paths and per-monitor DPI awareness are enabled in the application manifest.
+- Long paths and `PerMonitorV2` DPI awareness are enabled in the application manifest, paired with
+  `IslandWindowPlacement`, `OnDpiChanged`, and `SystemEvents.DisplaySettingsChanged` for 100%–200%
+  scaling and multi-monitor displays.
 
 ## Automation limitations
 

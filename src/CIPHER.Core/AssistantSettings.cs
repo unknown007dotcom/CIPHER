@@ -32,6 +32,18 @@ public sealed record AssistantSettings
     /// <summary>Model name sent to the delegation endpoint.</summary>
     public string AiModel { get; init; } = "gpt-4o-mini";
 
+    /// <summary>
+    /// Enables the local offline AI brain (embedded semantic NLU + optional loopback GGUF/Ollama SLM)
+    /// for free-form voice and typed commands. 100% local on this PC; enabled by default.
+    /// </summary>
+    public bool LocalBrainEnabled { get; init; } = true;
+
+    /// <summary>Optional loopback OpenAI-compatible local SLM URL (must be 127.0.0.1 / localhost).</summary>
+    public string LocalBrainEndpoint { get; init; } = "http://127.0.0.1:11434/v1";
+
+    /// <summary>Preferred local SLM model tag when using Ollama or llama-server on loopback.</summary>
+    public string LocalBrainModel { get; init; } = "qwen2.5:0.5b";
+
     public AssistantSettings Normalize()
     {
         return this with
@@ -47,7 +59,9 @@ public sealed record AssistantSettings
                 : VoiceModelPath.Trim(),
             EspeakExecutablePath = EspeakExecutablePath?.Trim() ?? string.Empty,
             AiBaseUrl = string.IsNullOrWhiteSpace(AiBaseUrl) ? "https://api.openai.com/v1" : AiBaseUrl.Trim(),
-            AiModel = string.IsNullOrWhiteSpace(AiModel) ? "gpt-4o-mini" : AiModel.Trim()
+            AiModel = string.IsNullOrWhiteSpace(AiModel) ? "gpt-4o-mini" : AiModel.Trim(),
+            LocalBrainEndpoint = string.IsNullOrWhiteSpace(LocalBrainEndpoint) ? "http://127.0.0.1:11434/v1" : LocalBrainEndpoint.Trim(),
+            LocalBrainModel = string.IsNullOrWhiteSpace(LocalBrainModel) ? "qwen2.5:0.5b" : LocalBrainModel.Trim()
         };
     }
 

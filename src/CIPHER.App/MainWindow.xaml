@@ -99,7 +99,8 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <ListBox Grid.Row="0"
+                <ListBox x:Name="ConversationList"
+                         Grid.Row="0"
                          ItemsSource="{Binding Conversation}"
                          Background="#0B1220"
                          BorderBrush="#1E3A5F"
@@ -117,10 +118,13 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
 
-                <StackPanel Grid.Row="1"
-                            Visibility="{Binding IsSettingsOpen, Converter={StaticResource BooleanToVisibilityConverter}}"
-                            Margin="0,10,0,0"
-                            Background="#0F1E33">
+                <ScrollViewer Grid.Row="1"
+                              MaxHeight="280"
+                              Margin="0,10,0,0"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Visibility="{Binding IsSettingsOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <StackPanel Background="#0F1E33">
                     <TextBlock Text="Settings"
                                Foreground="#F8FAFC"
                                FontWeight="SemiBold"
@@ -137,6 +141,48 @@
                               IsChecked="{Binding SpeechOutputEnabled}"
                               Foreground="#E2E8F0"
                               Margin="10,4" />
+                    <CheckBox Content="Live screen &amp; PC health watch (alerts on frozen windows &amp; critical RAM)"
+                              IsChecked="{Binding ScreenWatchEnabled}"
+                              Foreground="#E2E8F0"
+                              Margin="10,4" />
+                    <CheckBox Content="Enable offline Local AI Brain (embedded NLU + optional loopback SLM)"
+                              IsChecked="{Binding LocalBrainEnabled}"
+                              Foreground="#E2E8F0"
+                              Margin="10,4" />
+                    <Grid Margin="10,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="130" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Local brain URL"
+                                   Foreground="#CBD5E1"
+                                   VerticalAlignment="Center" />
+                        <TextBox Grid.Column="1"
+                                 Text="{Binding LocalBrainEndpoint, UpdateSourceTrigger=PropertyChanged}"
+                                 Background="#020617"
+                                 Foreground="#F8FAFC"
+                                 BorderBrush="#334155"
+                                 Padding="6,4" />
+                    </Grid>
+                    <Grid Margin="10,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="130" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Local brain model"
+                                   Foreground="#CBD5E1"
+                                   VerticalAlignment="Center" />
+                        <TextBox Grid.Column="1"
+                                 Text="{Binding LocalBrainModel, UpdateSourceTrigger=PropertyChanged}"
+                                 Background="#020617"
+                                 Foreground="#F8FAFC"
+                                 BorderBrush="#334155"
+                                 Padding="6,4" />
+                    </Grid>
+                    <TextBlock Text="Local AI Brain never contacts the internet (loopback 127.0.0.1 / localhost only). Run stage-brain.bat to stage an optional ~1 GB GGUF model, or point Local brain URL to local Ollama (http://127.0.0.1:11434/v1)."
+                               Foreground="#93C5FD"
+                               Margin="10,2"
+                               TextWrapping="Wrap" />
                     <TextBlock Text="Voice runs fully offline (Vosk). Put the unzipped vosk-model-small-en-us-0.15 model in %LocalAppData%\CIPHER\models. Speech output needs eSpeak NG; when it is missing, CIPHER says so instead of failing silently."
                                Foreground="#CBD5E1"
                                Margin="10,4"
@@ -252,6 +298,7 @@
                             Foreground="White"
                             BorderBrush="#3B82F6" />
                 </StackPanel>
+                </ScrollViewer>
 
                 <Grid Grid.Row="2" Margin="0,10,0,0">
                     <Grid.ColumnDefinitions>
@@ -265,7 +312,9 @@
                     <TextBox x:Name="CommandInput"
                              Grid.Column="0"
                              AutomationProperties.Name="CIPHER command input"
+                             ToolTip="Type a command (Enter to send, Up/Down for history, Esc to cancel or clear)"
                              Text="{Binding Input, UpdateSourceTrigger=PropertyChanged}"
+                             PreviewKeyDown="CommandInput_PreviewKeyDown"
                              KeyDown="CommandInput_KeyDown"
                              Background="#020617"
                              Foreground="#F8FAFC"

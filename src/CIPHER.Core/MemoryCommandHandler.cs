@@ -58,6 +58,7 @@ public sealed class MemoryCommandHandler
                 MemoryCommandKind.DefineAppPath => await DefineAppPathAsync(command, cancellationToken).ConfigureAwait(false),
                 MemoryCommandKind.DeleteAppPath => await DeleteAppPathAsync(command, cancellationToken).ConfigureAwait(false),
                 MemoryCommandKind.ListAppPaths => await ListAppPathsAsync(cancellationToken).ConfigureAwait(false),
+                MemoryCommandKind.ListHistory => await ListHistoryAsync(cancellationToken).ConfigureAwait(false),
                 _ => null
             };
 
@@ -125,5 +126,14 @@ public sealed class MemoryCommandHandler
         return apps.Count == 0
             ? "No learned application locations yet. Teach one with: remember app <name> at <path>."
             : "Learned application locations: " + string.Join("; ", apps.Select(app => $"'{app.Name}' → {app.Path}")) + ".";
+    }
+
+    private async Task<string> ListHistoryAsync(CancellationToken cancellationToken)
+    {
+        var entries = await _store.GetRecentHistoryAsync(10, cancellationToken).ConfigureAwait(false);
+        return entries.Count == 0
+            ? "No commands have been recorded in local history yet."
+            : "Recent command history (newest first): " +
+              string.Join("; ", entries.Select((entry, index) => $"{index + 1}. '{entry.InputText}' → {entry.Status}")) + ".";
     }
 }

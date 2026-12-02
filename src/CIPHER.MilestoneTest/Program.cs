@@ -351,54 +351,74 @@ internal static class Program
                 }
 
                 using var startedProcess = process;
-
-                var appWindow = await WaitForWindowAsync(windowService, "CIPHER", TimeSpan.FromSeconds(10));
-                var appProcessCount = Process.GetProcessesByName("CIPHER").Length;
-                var exited = startedProcess?.HasExited ?? true;
-                var exitDetail = "n/a";
-                if (exited && startedProcess is not null)
+                try
                 {
+                    var appWindow = await WaitForWindowAsync(windowService, "CIPHER", TimeSpan.FromSeconds(10));
+                    var appProcessCount = Process.GetProcessesByName("CIPHER").Length;
+                    var exited = startedProcess?.HasExited ?? true;
+                    var exitDetail = "n/a";
+                    if (exited && startedProcess is not null)
+                    {
+                        try
+                        {
+                            exitDetail = startedProcess.ExitCode.ToString();
+                        }
+                        catch (Exception)
+                        {
+                            exitDetail = "unavailable";
+                        }
+                    }
+
+                    Report("Launch CIPHER app", appWindow is not null,
+                        $"Path: {appPath}; CIPHER processes running: {appProcessCount}; started process exited: {exited}; exit code: {exitDetail}.");
+
+                    if (appWindow is null)
+                    {
+                        var errorLog = Path.Combine(
+                            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                            "CIPHER", "logs", "app-errors.log");
+                        if (File.Exists(errorLog))
+                        {
+                            var tail = File.ReadAllText(errorLog);
+                            tail = tail.Length <= 1500 ? tail : tail[..1500];
+                            var escaped = tail.Replace("%", "%25").Replace("\r", "%0D").Replace("\n", "%0A");
+                            Console.WriteLine($"::warning title=CIPHER app error log::{escaped}");
+                        }
+                    }
+
+                    if (appWindow is not null)
+                    {
+                        var typeInto = await engine.ExecuteTextAsync(
+                            "type STAGE4-FIELD-OK into CIPHER command input in CIPHER");
+                        Report("Type into 'CIPHER command input'",
+                            typeInto.Status == CipherTaskStatus.Succeeded,
+                            $"{typeInto.ActionResult?.Message} (verified={typeInto.ActionResult?.Verified})");
+
+                        var clickClear = await engine.ExecuteTextAsync("click Clear button in CIPHER");
+                        Report("Click CIPHER 'Clear' button",
+                            clickClear.ActionResult?.Success == true,
+                            clickClear.ActionResult?.Message ?? clickClear.Policy.Reason);
+
+                        var closeApp = await engine.ExecuteTextAsync("close CIPHER");
+                        Console.WriteLine($"CLEANUP: CIPHER close={(closeApp.ActionResult?.Success == true ? "OK" : "hidden to tray")}.");
+                    }
+                }
+                finally
+                {
+                    // CIPHER hides to the system tray on window close; terminate the test
+                    // instance so its single-instance mutex does not block later CI harnesses.
                     try
                     {
-                        exitDetail = startedProcess.ExitCode.ToString();
+                        if (startedProcess is { HasExited: false })
+                        {
+                            startedProcess.Kill(entireProcessTree: false);
+                            startedProcess.WaitForExit(3000);
+                        }
                     }
                     catch (Exception)
                     {
-                        exitDetail = "unavailable";
+                        // Best-effort test cleanup.
                     }
-                }
-
-                Report("Launch CIPHER app", appWindow is not null,
-                    $"Path: {appPath}; CIPHER processes running: {appProcessCount}; started process exited: {exited}; exit code: {exitDetail}.");
-
-                if (appWindow is null)
-                {
-                    var errorLog = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "CIPHER", "logs", "app-errors.log");
-                    if (File.Exists(errorLog))
-                    {
-                        var tail = File.ReadAllText(errorLog);
-                        tail = tail.Length <= 1500 ? tail : tail[..1500];
-                        var escaped = tail.Replace("%", "%25").Replace("\r", "%0D").Replace("\n", "%0A");
-                        Console.WriteLine($"::warning title=CIPHER app error log::{escaped}");
-                    }
-                }
-                if (appWindow is not null)
-                {
-                    var typeInto = await engine.ExecuteTextAsync(
-                        "type STAGE4-FIELD-OK into CIPHER command input in CIPHER");
-                    Report("Type into 'CIPHER command input'",
-                        typeInto.Status == CipherTaskStatus.Succeeded,
-                        $"{typeInto.ActionResult?.Message} (verified={typeInto.ActionResult?.Verified})");
-
-                    var clickClear = await engine.ExecuteTextAsync("click Clear button in CIPHER");
-                    Report("Click CIPHER 'Clear' button",
-                        clickClear.ActionResult?.Success == true,
-                        clickClear.ActionResult?.Message ?? clickClear.Policy.Reason);
-
-                    var closeApp = await engine.ExecuteTextAsync("close CIPHER");
-                    Console.WriteLine($"CLEANUP: CIPHER close={(closeApp.ActionResult?.Success == true ? "OK" : "not completed")}.");
                 }
             }
 

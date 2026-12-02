@@ -12,11 +12,24 @@ namespace CIPHER.Actions;
 /// </summary>
 public sealed class WindowsActionExecutor : IActionExecutor
 {
+    private static readonly HashSet<string> ExecutableLikeExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".msi", ".msix", ".bat", ".cmd", ".ps1", ".vbs", ".vbe",
+        ".js", ".jse", ".wsf", ".wsh", ".msc", ".cpl", ".scr", ".com", ".hta", ".reg", ".lnk"
+    };
+
     private readonly WindowService _windowService;
     private readonly InputService _inputService;
     private readonly TextControlService _textControlService;
     private readonly UiElementService _uiElementService;
     private readonly Func<string, CancellationToken, Task<string?>>? _appPathResolver;
+    private readonly IVisionCaptureService? _visionService;
+    private readonly IInstalledAppCatalog _installedAppCatalog;
+    private readonly NativeAudioService _audioService;
+    private readonly SystemDiagnosticsService _diagnosticsService;
+    private readonly NativeDesktopService _desktopService;
+    private readonly Func<bool, (bool Success, string Message)>? _screenWatchController;
+    private readonly Func<string?>? _lastExternalWindowProvider;
 
     public WindowsActionExecutor()
         : this(new WindowService(), new InputService(), new TextControlService())
@@ -28,28 +41,53 @@ public sealed class WindowsActionExecutor : IActionExecutor
         InputService inputService,
         TextControlService? textControlService = null,
         UiElementService? uiElementService = null,
-        Func<string, CancellationToken, Task<string?>>? appPathResolver = null)
+        Func<string, CancellationToken, Task<string?>>? appPathResolver = null,
+        IVisionCaptureService? visionService = null,
+        IInstalledAppCatalog? installedAppCatalog = null,
+        NativeAudioService? audioService = null,
+        SystemDiagnosticsService? diagnosticsService = null,
+        NativeDesktopService? desktopService = null,
+        Func<bool, (bool Success, string Message)>? screenWatchController = null,
+        Func<string?>? lastExternalWindowProvider = null)
     {
         _windowService = windowService ?? throw new ArgumentNullException(nameof(windowService));
         _inputService = inputService ?? throw new ArgumentNullException(nameof(inputService));
         _textControlService = textControlService ?? new TextControlService();
         _uiElementService = uiElementService ?? new UiElementService(inputService);
         _appPathResolver = appPathResolver;
+        _visionService = visionService;
+        _installedAppCatalog = installedAppCatalog ?? new InstalledAppCatalog();
+        _audioService = audioService ?? new NativeAudioService();
+        _diagnosticsService = diagnosticsService ?? new SystemDiagnosticsService();
+        _desktopService = desktopService ?? new NativeDesktopService();
+        _screenWatchController = screenWatchController;
+        _lastExternalWindowProvider = lastExternalWindowProvider;
     }
 
     public bool CanExecute(ParsedCommand command)
     {
         return command.Intent is
             IntentKind.OpenApplication or
+            IntentKind.ListInstalledApps or
             IntentKind.CloseApplication or
             IntentKind.SwitchWindow or
+            IntentKind.WindowLayoutAction or
+            IntentKind.ListOpenWindows or
+            IntentKind.InspectScreen or
+            IntentKind.TakeScreenshot or
+            IntentKind.SetScreenWatch or
             IntentKind.TypeText or
             IntentKind.PressKeys or
             IntentKind.ReadWindowText or
             IntentKind.VerifyWindowText or
+            IntentKind.ReadImageText or
+            IntentKind.OcrWindowText or
             IntentKind.ClickUiElement or
             IntentKind.TypeIntoUiElement or
             IntentKind.OpenPath or
+            IntentKind.SearchFiles or
+            IntentKind.FindAndOpenFile or
+            IntentKind.ReadTextFile or
             IntentKind.CreateFolder or
             IntentKind.CreateFile or
             IntentKind.ListDirectory or
@@ -58,7 +96,15 @@ public sealed class WindowsActionExecutor : IActionExecutor
             IntentKind.CopyPath or
             IntentKind.ListQuarantine or
             IntentKind.RestoreQuarantineItem or
-            IntentKind.RenamePath;
+            IntentKind.RenamePath or
+            IntentKind.ControlAudio or
+            IntentKind.ReadClipboard or
+            IntentKind.SetClipboard or
+            IntentKind.SystemPowerSession or
+            IntentKind.OpenSystemSettings or
+            IntentKind.CheckSystemHealth or
+            IntentKind.ListTopProcesses or
+            IntentKind.CloseUnresponsiveApp;
     }
 
     public async Task<ActionResult> ExecuteAsync(
@@ -112,15 +158,26 @@ public sealed class WindowsActionExecutor : IActionExecutor
         return command.Intent switch
         {
             IntentKind.OpenApplication => OpenApplication(command, context, cancellationToken),
+            IntentKind.ListInstalledApps => ListInstalledApps(command),
             IntentKind.CloseApplication => CloseApplication(command, cancellationToken),
             IntentKind.SwitchWindow => SwitchWindow(command),
+            IntentKind.WindowLayoutAction => WindowLayout(command),
+            IntentKind.ListOpenWindows => ListOpenWindows(),
+            IntentKind.InspectScreen => InspectScreen(cancellationToken),
+            IntentKind.TakeScreenshot => CaptureScreenshot(command, context),
+            IntentKind.SetScreenWatch => ControlScreenWatch(command),
             IntentKind.TypeText => TypeText(command),
             IntentKind.PressKeys => PressKeys(command),
-            IntentKind.ReadWindowText => ReadWindowText(command),
-            IntentKind.VerifyWindowText => VerifyWindowText(command),
+            IntentKind.ReadWindowText => ReadWindowText(command, cancellationToken),
+            IntentKind.VerifyWindowText => VerifyWindowText(command, cancellationToken),
+            IntentKind.ReadImageText => ReadImageText(command, context, cancellationToken),
+            IntentKind.OcrWindowText => OcrWindowText(command, cancellationToken),
             IntentKind.ClickUiElement => ClickUiElement(command),
             IntentKind.TypeIntoUiElement => TypeIntoUiElement(command),
             IntentKind.OpenPath => OpenPath(command, context),
+            IntentKind.SearchFiles => FindFiles(command, context),
+            IntentKind.FindAndOpenFile => FindAndOpenFile(command, context),
+            IntentKind.ReadTextFile => ReadTextFile(command, context),
             IntentKind.CreateFolder => CreateFolder(command, context),
             IntentKind.CreateFile => CreateFile(command, context),
             IntentKind.ListDirectory => ListDirectory(command, context),
@@ -130,6 +187,14 @@ public sealed class WindowsActionExecutor : IActionExecutor
             IntentKind.MovePath => MovePath(command, context, isRename: false),
             IntentKind.RenamePath => MovePath(command, context, isRename: true),
             IntentKind.CopyPath => CopyPath(command, context, cancellationToken),
+            IntentKind.ControlAudio => SystemAudioControl(command),
+            IntentKind.ReadClipboard => ReadClipboard(),
+            IntentKind.SetClipboard => WriteClipboard(command),
+            IntentKind.SystemPowerSession => SystemPowerSession(command),
+            IntentKind.OpenSystemSettings => OpenSystemSettings(command),
+            IntentKind.CheckSystemHealth => DiagnoseSystemHealth(),
+            IntentKind.ListTopProcesses => ListTopProcesses(),
+            IntentKind.CloseUnresponsiveApp => CloseUnresponsiveApp(command),
             _ => ActionResult.Fail($"The Windows executor does not handle '{command.Intent}'.", "UNSUPPORTED_INTENT")
         };
     }
@@ -142,7 +207,10 @@ public sealed class WindowsActionExecutor : IActionExecutor
         }
 
         var known = ApplicationCatalog.Resolve(command.Target);
-        var launchTarget = known?.LaunchTarget ?? PathSafety.Unquote(command.Target);
+        var discovered = known is null ? _installedAppCatalog.Resolve(command.Target) : null;
+        var displayName = known?.DisplayName ?? discovered?.DisplayName ?? command.Target;
+        var launchTarget = known?.LaunchTarget ?? discovered?.LaunchTarget ?? PathSafety.Unquote(command.Target);
+        var processHint = !string.IsNullOrWhiteSpace(known?.ProcessName) ? known!.ProcessName : discovered?.ProcessHint;
 
         using var startedProcess = Process.Start(new ProcessStartInfo
         {
@@ -151,23 +219,23 @@ public sealed class WindowsActionExecutor : IActionExecutor
             WorkingDirectory = context.WorkingDirectory
         });
 
-        if (!string.IsNullOrWhiteSpace(known?.ProcessName))
+        if (!string.IsNullOrWhiteSpace(processHint))
         {
             var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
             while (DateTimeOffset.UtcNow < deadline)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var processes = Process.GetProcessesByName(known.ProcessName);
+                var processes = Process.GetProcessesByName(processHint);
                 try
                 {
                     if (processes.Length > 0)
                     {
                         return ActionResult.Ok(
-                            $"Opened {known.DisplayName}.",
+                            $"Opened {displayName}.",
                             verified: true,
                             data: new Dictionary<string, string>
                             {
-                                ["processName"] = known.ProcessName,
+                                ["processName"] = processHint,
                                 ["processCount"] = processes.Length.ToString()
                             });
                     }
@@ -184,12 +252,16 @@ public sealed class WindowsActionExecutor : IActionExecutor
             }
         }
 
-        if (startedProcess is not null)
+        if (startedProcess is not null || discovered is not null)
         {
             return ActionResult.Ok(
-                $"Launch requested for {known?.DisplayName ?? command.Target}.",
+                $"Launch requested for {displayName}.",
                 verified: false,
-                data: new Dictionary<string, string> { ["launchTarget"] = launchTarget });
+                data: new Dictionary<string, string>
+                {
+                    ["launchTarget"] = launchTarget,
+                    ["source"] = discovered?.Source ?? "ProcessStart"
+                });
         }
 
         return ActionResult.Fail($"Windows did not start '{command.Target}'.", "APPLICATION_START_FAILED");
@@ -338,6 +410,21 @@ public sealed class WindowsActionExecutor : IActionExecutor
             return ActionResult.Fail("No text was specified.", "TEXT_NOT_SPECIFIED");
         }
 
+        try
+        {
+            var focused = AutomationElement.FocusedElement;
+            if (focused is not null && focused.Current.IsPassword)
+            {
+                return ActionResult.Fail(
+                    "The currently focused control is a password field. CIPHER does not type into password fields; enter the value yourself.",
+                    "CREDENTIAL_FIELD");
+            }
+        }
+        catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException)
+        {
+            // Focused-element metadata may be unavailable on some controls; proceed normally.
+        }
+
         var foregroundBefore = _windowService.GetForegroundElement();
         var textBefore = foregroundBefore is null ? null : _textControlService.ReadWindowText(foregroundBefore);
 
@@ -362,7 +449,7 @@ public sealed class WindowsActionExecutor : IActionExecutor
             data: new Dictionary<string, string> { ["characterCount"] = command.Argument.Length.ToString() });
     }
 
-    private ActionResult ReadWindowText(ParsedCommand command)
+    private ActionResult ReadWindowText(ParsedCommand command, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(command.Target))
         {
@@ -376,18 +463,38 @@ public sealed class WindowsActionExecutor : IActionExecutor
         }
 
         var title = window.Current.Name;
+        var method = "UIAutomation";
         var text = _textControlService.ReadWindowText(window);
+        if (text is null && _visionService is { IsAvailable: true })
+        {
+            var handle = TryGetWindowHandle(window);
+            if (handle != IntPtr.Zero)
+            {
+                text = _visionService.ReadWindowTextAsync(handle, cancellationToken).GetAwaiter().GetResult();
+                if (text is not null)
+                {
+                    method = "Windows.Media.Ocr";
+                }
+            }
+        }
+
         if (text is null)
         {
+            var ocrNote = _visionService is null
+                ? string.Empty
+                : _visionService.IsAvailable
+                    ? " Offline OCR capture also found no readable window image."
+                    : $" Offline OCR fallback is unavailable ({_visionService.UnavailableReason}).";
             return ActionResult.Fail(
-                $"CIPHER found '{title}' but its text content is not readable through UI Automation.",
+                $"CIPHER found '{title}' but its text content is not readable through UI Automation.{ocrNote}",
                 "TEXT_NOT_READABLE");
         }
 
         var displayText = text.Length <= 500 ? text : text[..500] + "…";
+        var sourceLabel = method == "Windows.Media.Ocr" ? " (via offline Windows OCR fallback)" : string.Empty;
         var message = text.Length == 0
-            ? $"The editor in '{title}' is empty."
-            : $"Text in '{title}': {displayText}";
+            ? $"No text was found in '{title}'{sourceLabel}."
+            : $"Text in '{title}'{sourceLabel}: {displayText}";
 
         return ActionResult.Ok(
             message,
@@ -395,12 +502,13 @@ public sealed class WindowsActionExecutor : IActionExecutor
             data: new Dictionary<string, string>
             {
                 ["windowTitle"] = title,
+                ["method"] = method,
                 ["characterCount"] = text.Length.ToString(),
                 ["text"] = text.Length <= 4_000 ? text : text[..4_000]
             });
     }
 
-    private ActionResult VerifyWindowText(ParsedCommand command)
+    private ActionResult VerifyWindowText(ParsedCommand command, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(command.Target))
         {
@@ -419,26 +527,148 @@ public sealed class WindowsActionExecutor : IActionExecutor
         }
 
         var title = window.Current.Name;
+        var method = "UIAutomation";
         var text = _textControlService.ReadWindowText(window);
+        if (text is null && _visionService is { IsAvailable: true })
+        {
+            var handle = TryGetWindowHandle(window);
+            if (handle != IntPtr.Zero)
+            {
+                text = _visionService.ReadWindowTextAsync(handle, cancellationToken).GetAwaiter().GetResult();
+                if (text is not null)
+                {
+                    method = "Windows.Media.Ocr";
+                }
+            }
+        }
+
         if (text is null)
         {
             return ActionResult.Fail(
-                $"CIPHER found '{title}' but its text content is not readable through UI Automation, so the text could not be verified.",
+                $"CIPHER found '{title}' but its text content is not readable through UI Automation or offline OCR, so the text could not be verified.",
                 "TEXT_NOT_READABLE");
         }
 
+        var viaNote = method == "Windows.Media.Ocr" ? " (via offline Windows OCR fallback)" : string.Empty;
         if (TextMatching.ContainsText(text, command.Argument))
         {
             return ActionResult.Ok(
-                $"Verified: '{title}' contains the expected text.",
+                $"Verified{viaNote}: '{title}' contains the expected text.",
                 verified: true,
-                data: new Dictionary<string, string> { ["windowTitle"] = title });
+                data: new Dictionary<string, string>
+                {
+                    ["windowTitle"] = title,
+                    ["method"] = method
+                });
         }
 
         var preview = text.Length <= 200 ? text : text[..200] + "…";
         return ActionResult.Fail(
-            $"Verification failed: '{title}' does not contain the expected text. Current content begins: {preview}",
+            $"Verification failed{viaNote}: '{title}' does not contain the expected text. Current content begins: {preview}",
             "TEXT_NOT_FOUND");
+    }
+
+    private ActionResult OcrWindowText(ParsedCommand command, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(command.Target))
+        {
+            return ActionResult.Fail("No window was specified.", "WINDOW_NOT_SPECIFIED");
+        }
+
+        if (_visionService is null || !_visionService.IsAvailable)
+        {
+            return ActionResult.Fail(
+                _visionService?.UnavailableReason ?? "Offline Windows OCR is not configured in this host.",
+                "OCR_UNAVAILABLE");
+        }
+
+        var window = _windowService.FindWindow(command.Target);
+        if (window is null)
+        {
+            return ActionResult.Fail($"No visible window matching '{command.Target}' was found.", "WINDOW_NOT_FOUND");
+        }
+
+        var title = window.Current.Name;
+        var handle = TryGetWindowHandle(window);
+        if (handle == IntPtr.Zero)
+        {
+            return ActionResult.Fail($"'{title}' does not expose a native window handle for screen capture.", "WINDOW_HANDLE_UNAVAILABLE");
+        }
+
+        var text = _visionService.ReadWindowTextAsync(handle, cancellationToken).GetAwaiter().GetResult();
+        if (text is null)
+        {
+            return ActionResult.Fail($"Could not capture '{title}' for offline OCR.", "OCR_CAPTURE_FAILED");
+        }
+
+        var display = text.Length <= 500 ? text : text[..500] + "…";
+        var message = text.Length == 0
+            ? $"Offline OCR captured '{title}' but detected no text."
+            : $"OCR text in '{title}': {display}";
+        return ActionResult.Ok(
+            message,
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["windowTitle"] = title,
+                ["method"] = "Windows.Media.Ocr",
+                ["characterCount"] = text.Length.ToString(),
+                ["text"] = text.Length <= 4_000 ? text : text[..4_000]
+            });
+    }
+
+    private ActionResult ReadImageText(ParsedCommand command, CommandContext context, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(command.Target))
+        {
+            return ActionResult.Fail("No image path was specified.", "PATH_NOT_SPECIFIED");
+        }
+
+        if (_visionService is null || !_visionService.IsAvailable)
+        {
+            return ActionResult.Fail(
+                _visionService?.UnavailableReason ?? "Offline Windows OCR is not configured in this host.",
+                "OCR_UNAVAILABLE");
+        }
+
+        var fullPath = NormalizePath(command.Target, context);
+        if (!File.Exists(fullPath))
+        {
+            return ActionResult.Fail($"The image file '{fullPath}' does not exist.", "FILE_NOT_FOUND");
+        }
+
+        var text = _visionService.ReadImageFileTextAsync(fullPath, cancellationToken).GetAwaiter().GetResult();
+        if (text is null)
+        {
+            return ActionResult.Fail($"Offline OCR could not decode '{fullPath}' as a supported image.", "OCR_DECODE_FAILED");
+        }
+
+        var display = text.Length <= 500 ? text : text[..500] + "…";
+        var message = text.Length == 0
+            ? $"Offline OCR read '{fullPath}' cleanly, but no text was detected in the image."
+            : $"OCR text from '{Path.GetFileName(fullPath)}': {display}";
+        return ActionResult.Ok(
+            message,
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["path"] = fullPath,
+                ["method"] = "Windows.Media.Ocr",
+                ["characterCount"] = text.Length.ToString(),
+                ["text"] = text.Length <= 4_000 ? text : text[..4_000]
+            });
+    }
+
+    private static IntPtr TryGetWindowHandle(AutomationElement window)
+    {
+        try
+        {
+            return (IntPtr)window.Current.NativeWindowHandle;
+        }
+        catch (ElementNotAvailableException)
+        {
+            return IntPtr.Zero;
+        }
     }
 
     private ActionResult PressKeys(ParsedCommand command)
@@ -465,7 +695,16 @@ public sealed class WindowsActionExecutor : IActionExecutor
             return scopeError!;
         }
 
-        var match = _uiElementService.FindElement(scope, command.Target);
+        var search = _uiElementService.SearchElement(scope, command.Target);
+        if (search.Status == UiElementService.ElementSearchStatus.Ambiguous)
+        {
+            var candidates = string.Join(", ", search.AmbiguousCandidates.Take(5).Select(name => $"'{name}'"));
+            return ActionResult.Fail(
+                $"Multiple controls in '{scope.Current.Name}' match '{command.Target}': {candidates}. Specify the exact control name.",
+                "ELEMENT_AMBIGUOUS");
+        }
+
+        var match = search.Match;
         if (match is null)
         {
             return ActionResult.Fail(
@@ -528,7 +767,16 @@ public sealed class WindowsActionExecutor : IActionExecutor
             return scopeError!;
         }
 
-        var match = _uiElementService.FindElement(scope, command.Target, preferTextEntry: true);
+        var search = _uiElementService.SearchElement(scope, command.Target, preferTextEntry: true);
+        if (search.Status == UiElementService.ElementSearchStatus.Ambiguous)
+        {
+            var candidates = string.Join(", ", search.AmbiguousCandidates.Take(5).Select(name => $"'{name}'"));
+            return ActionResult.Fail(
+                $"Multiple fields in '{scope.Current.Name}' match '{command.Target}': {candidates}. Specify the exact field name.",
+                "ELEMENT_AMBIGUOUS");
+        }
+
+        var match = search.Match;
         if (match is null)
         {
             return ActionResult.Fail(
@@ -679,10 +927,15 @@ public sealed class WindowsActionExecutor : IActionExecutor
             return ActionResult.Fail("No folder path was specified.", "PATH_NOT_SPECIFIED");
         }
 
-        var path = NormalizePath(command.Target, context);
-        if (!string.IsNullOrWhiteSpace(command.Argument))
+        var path = PathSafety.ResolveCreateTargetPath(command.Target, command.Argument, context.WorkingDirectory);
+        if (string.IsNullOrWhiteSpace(path))
         {
-            path = Path.Combine(path, PathSafety.Unquote(command.Argument));
+            return ActionResult.Fail("No folder path was specified.", "PATH_NOT_SPECIFIED");
+        }
+
+        if (PathSafety.IsProtectedPath(path, out var protectedReason, context.WorkingDirectory))
+        {
+            return ActionResult.Fail(protectedReason, "PATH_PROTECTED");
         }
 
         Directory.CreateDirectory(path);
@@ -700,6 +953,11 @@ public sealed class WindowsActionExecutor : IActionExecutor
         }
 
         var path = NormalizePath(command.Target, context);
+        if (PathSafety.IsProtectedPath(path, out var protectedReason, context.WorkingDirectory))
+        {
+            return ActionResult.Fail(protectedReason, "PATH_PROTECTED");
+        }
+
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrWhiteSpace(directory))
         {
@@ -770,6 +1028,11 @@ public sealed class WindowsActionExecutor : IActionExecutor
         }
 
         var source = NormalizePath(command.Target, context);
+        if (PathSafety.IsProtectedPath(source, out var protectedReason, context.WorkingDirectory))
+        {
+            return ActionResult.Fail(protectedReason, "PATH_PROTECTED");
+        }
+
         if (!File.Exists(source) && !Directory.Exists(source))
         {
             return ActionResult.Fail($"The path '{source}' does not exist.", "PATH_NOT_FOUND");
@@ -936,12 +1199,29 @@ public sealed class WindowsActionExecutor : IActionExecutor
         }
 
         var source = NormalizePath(command.Target, context);
+        if (PathSafety.IsProtectedPath(source, out var sourceProtectedReason, context.WorkingDirectory))
+        {
+            return ActionResult.Fail(sourceProtectedReason, "PATH_PROTECTED");
+        }
+
         if (!File.Exists(source) && !Directory.Exists(source))
         {
             return ActionResult.Fail($"The source path '{source}' does not exist.", "PATH_NOT_FOUND");
         }
 
-        var destination = ResolveDestination(source, command.SecondaryTarget, context);
+        var destination = PathSafety.ResolveDestinationPath(source, command.SecondaryTarget, context.WorkingDirectory)!;
+        if (PathSafety.IsProtectedPath(destination, out var destProtectedReason, context.WorkingDirectory))
+        {
+            return ActionResult.Fail(destProtectedReason, "PATH_PROTECTED");
+        }
+
+        if (Directory.Exists(source) && PathSafety.IsStrictDescendant(destination, source))
+        {
+            return ActionResult.Fail(
+                "A folder cannot be moved or renamed into one of its own subfolders.",
+                "DESTINATION_INSIDE_SOURCE");
+        }
+
         if (File.Exists(destination) || Directory.Exists(destination))
         {
             return ActionResult.Fail($"The destination '{destination}' already exists. CIPHER did not overwrite it.", "DESTINATION_EXISTS");
@@ -989,7 +1269,19 @@ public sealed class WindowsActionExecutor : IActionExecutor
             return ActionResult.Fail($"The source path '{source}' does not exist.", "PATH_NOT_FOUND");
         }
 
-        var destination = ResolveDestination(source, command.SecondaryTarget, context);
+        var destination = PathSafety.ResolveDestinationPath(source, command.SecondaryTarget, context.WorkingDirectory)!;
+        if (PathSafety.IsProtectedPath(destination, out var destProtectedReason, context.WorkingDirectory))
+        {
+            return ActionResult.Fail(destProtectedReason, "PATH_PROTECTED");
+        }
+
+        if (Directory.Exists(source) && PathSafety.IsStrictDescendant(destination, source))
+        {
+            return ActionResult.Fail(
+                "A folder cannot be copied into one of its own subfolders.",
+                "DESTINATION_INSIDE_SOURCE");
+        }
+
         if (File.Exists(destination) || Directory.Exists(destination))
         {
             return ActionResult.Fail($"The destination '{destination}' already exists. CIPHER did not overwrite it.", "DESTINATION_EXISTS");
@@ -1020,31 +1312,6 @@ public sealed class WindowsActionExecutor : IActionExecutor
             });
     }
 
-    private static string ResolveDestination(string source, string destinationText, CommandContext context)
-    {
-        var unquoted = PathSafety.Unquote(destinationText);
-        string destination;
-
-        if (!Path.IsPathFullyQualified(unquoted) &&
-            string.IsNullOrEmpty(Path.GetDirectoryName(unquoted)))
-        {
-            var sourceDirectory = Path.GetDirectoryName(source) ?? context.WorkingDirectory;
-            destination = Path.Combine(sourceDirectory, unquoted);
-        }
-        else
-        {
-            destination = NormalizePath(unquoted, context);
-        }
-
-        if (Directory.Exists(destination))
-        {
-            var sourceName = Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            destination = Path.Combine(destination, sourceName);
-        }
-
-        return destination;
-    }
-
     private static void CopyDirectory(string source, string destination, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(destination);
@@ -1069,6 +1336,563 @@ public sealed class WindowsActionExecutor : IActionExecutor
 
             File.Copy(file, target, overwrite: false);
         }
+    }
+
+    private ActionResult ListInstalledApps(ParsedCommand command)
+    {
+        var apps = _installedAppCatalog.Search(command.Target, maxResults: 40);
+        if (apps.Count == 0)
+        {
+            return ActionResult.Ok(
+                string.IsNullOrWhiteSpace(command.Target)
+                    ? "No installed applications were discovered."
+                    : $"No installed applications matched '{command.Target}'.",
+                verified: true,
+                data: new Dictionary<string, string> { ["count"] = "0" });
+        }
+
+        var names = string.Join(", ", apps.Take(25).Select(a => a.DisplayName));
+        var suffix = apps.Count > 25 ? $" (+{apps.Count - 25} more)" : string.Empty;
+        return ActionResult.Ok(
+            $"Discovered {apps.Count} installed application(s): {names}{suffix}",
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["count"] = apps.Count.ToString(),
+                ["applications"] = string.Join("\n", apps.Select(a => $"{a.DisplayName} [{a.Source}]"))
+            });
+    }
+
+    private ActionResult WindowLayout(ParsedCommand command)
+    {
+        var action = (command.Argument ?? "restore").ToLowerInvariant();
+        var visibleWindows = _diagnosticsService.EnumerateVisibleWindows();
+
+        if (action == "minimize-all")
+        {
+            var minimizedCount = _desktopService.MinimizeAllExternalWindows(visibleWindows);
+            return ActionResult.Ok(
+                $"Minimized {minimizedCount} open window(s).",
+                verified: true,
+                data: new Dictionary<string, string> { ["minimizedCount"] = minimizedCount.ToString() });
+        }
+
+        var targetSpec = command.Target;
+        SystemDiagnosticsService.NativeWindowSnapshot? targetWindow = null;
+
+        var isDeicticActive = string.IsNullOrWhiteSpace(targetSpec) ||
+                              string.Equals(targetSpec, "__ACTIVE__", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(targetSpec, "active window", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(targetSpec, "current window", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(targetSpec, "this window", StringComparison.OrdinalIgnoreCase);
+
+        if (isDeicticActive)
+        {
+            var lastExternalTitle = _lastExternalWindowProvider?.Invoke();
+            if (!string.IsNullOrWhiteSpace(lastExternalTitle))
+            {
+                targetWindow = visibleWindows.FirstOrDefault(w =>
+                    !IsCipherShellWindow(w) &&
+                    w.Title.Contains(lastExternalTitle, StringComparison.OrdinalIgnoreCase));
+            }
+
+            targetWindow ??= visibleWindows.FirstOrDefault(w => !IsCipherShellWindow(w) && !w.IsMinimized)
+                          ?? visibleWindows.FirstOrDefault(w => !IsCipherShellWindow(w));
+        }
+        else
+        {
+            var nonEmptySpec = targetSpec!;
+            targetWindow = visibleWindows.FirstOrDefault(w =>
+                w.Title.Contains(nonEmptySpec, StringComparison.OrdinalIgnoreCase) ||
+                w.ProcessName.Contains(nonEmptySpec, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (targetWindow is null)
+        {
+            return ActionResult.Fail(
+                string.IsNullOrWhiteSpace(targetSpec) || targetSpec == "__ACTIVE__"
+                    ? "No active external window was found to reposition."
+                    : $"No open window matching '{targetSpec}' was found.",
+                "WINDOW_NOT_FOUND");
+        }
+
+        var outcome = _desktopService.ApplyWindowLayout(targetWindow.Handle, targetWindow.Title, action);
+        return outcome.Success
+            ? ActionResult.Ok(
+                outcome.Message,
+                verified: outcome.Verified,
+                data: new Dictionary<string, string>
+                {
+                    ["windowTitle"] = targetWindow.Title,
+                    ["layoutAction"] = action
+                })
+            : ActionResult.Fail(outcome.Message, "WINDOW_LAYOUT_FAILED");
+    }
+
+    private ActionResult ListOpenWindows()
+    {
+        var windows = _diagnosticsService.EnumerateVisibleWindows()
+            .Where(w => !IsCipherShellWindow(w))
+            .ToList();
+
+        if (windows.Count == 0)
+        {
+            return ActionResult.Ok(
+                "No other visible application windows are currently open.",
+                verified: true,
+                data: new Dictionary<string, string> { ["count"] = "0" });
+        }
+
+        var summaries = windows.Take(15).Select(w =>
+        {
+            var state = w.IsHung ? " [NOT RESPONDING]" : w.IsMinimized ? " [minimized]" : string.Empty;
+            return $"'{w.Title}' ({w.ProcessName}){state}";
+        });
+
+        return ActionResult.Ok(
+            $"{windows.Count} open window(s): " + string.Join("; ", summaries),
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["count"] = windows.Count.ToString(),
+                ["windows"] = string.Join("\n", summaries)
+            });
+    }
+
+    private ActionResult InspectScreen(CancellationToken cancellationToken)
+    {
+        var windows = _diagnosticsService.EnumerateVisibleWindows()
+            .Where(w => !IsCipherShellWindow(w))
+            .ToList();
+
+        if (windows.Count == 0)
+        {
+            return ActionResult.Ok(
+                "Screen summary: No external application windows are currently open on the desktop.",
+                verified: true,
+                data: new Dictionary<string, string> { ["openWindowCount"] = "0" });
+        }
+
+        var preferredTitle = _lastExternalWindowProvider?.Invoke();
+        var activeWin = (!string.IsNullOrWhiteSpace(preferredTitle)
+                ? windows.FirstOrDefault(w => w.Title.Contains(preferredTitle, StringComparison.OrdinalIgnoreCase))
+                : null)
+            ?? windows.FirstOrDefault(w => w.IsForeground)
+            ?? windows.FirstOrDefault(w => !w.IsMinimized)
+            ?? windows[0];
+
+        string? snippet = null;
+        var uiaWindow = _windowService.FindWindow(activeWin.Title);
+        if (uiaWindow is not null)
+        {
+            snippet = _textControlService.ReadWindowText(uiaWindow);
+        }
+
+        if (string.IsNullOrWhiteSpace(snippet) && _visionService is { IsAvailable: true })
+        {
+            snippet = _visionService.ReadWindowTextAsync(activeWin.Handle, cancellationToken).GetAwaiter().GetResult();
+        }
+
+        var cleanSnippet = string.IsNullOrWhiteSpace(snippet)
+            ? "No readable text controls detected."
+            : (snippet.Length <= 240 ? snippet.Replace('\r', ' ').Replace('\n', ' ') : snippet[..240].Replace('\r', ' ').Replace('\n', ' ') + "…");
+
+        var hungCount = windows.Count(w => w.IsHung);
+        var hungNote = hungCount > 0 ? $" Warning: {hungCount} window(s) are not responding!" : string.Empty;
+        var others = windows.Count > 1
+            ? $" Other open windows ({windows.Count - 1}): " + string.Join(", ", windows.Where(w => w.Handle != activeWin.Handle).Take(5).Select(w => $"'{w.Title}'"))
+            : string.Empty;
+
+        return ActionResult.Ok(
+            $"Active screen focus: '{activeWin.Title}' ({activeWin.ProcessName}). Visible content: {cleanSnippet}.{others}{hungNote}",
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["activeWindow"] = activeWin.Title,
+                ["activeProcess"] = activeWin.ProcessName,
+                ["openWindowCount"] = windows.Count.ToString(),
+                ["hungWindowCount"] = hungCount.ToString()
+            });
+    }
+
+    private ActionResult CaptureScreenshot(ParsedCommand command, CommandContext context)
+    {
+        if (!string.IsNullOrWhiteSpace(command.Target))
+        {
+            var candidate = NormalizePath(command.Target, context);
+            if (PathSafety.IsProtectedPath(candidate, out var reason, context.WorkingDirectory))
+            {
+                return ActionResult.Fail(reason, "PATH_PROTECTED");
+            }
+        }
+
+        var shot = _desktopService.CaptureDesktopScreenshot(command.Target, context.WorkingDirectory);
+        return shot.Success
+            ? ActionResult.Ok(
+                shot.Message,
+                verified: true,
+                data: new Dictionary<string, string> { ["path"] = shot.Path })
+            : ActionResult.Fail(shot.Message, "SCREENSHOT_FAILED");
+    }
+
+    private ActionResult ControlScreenWatch(ParsedCommand command)
+    {
+        var enable = string.Equals(command.Argument, "start", StringComparison.OrdinalIgnoreCase);
+        if (_screenWatchController is null)
+        {
+            return ActionResult.Fail(
+                "Background screen tracking is only available inside the interactive CIPHER desktop shell.",
+                "SCREEN_WATCH_UNAVAILABLE");
+        }
+
+        var outcome = _screenWatchController(enable);
+        return outcome.Success
+            ? ActionResult.Ok(
+                outcome.Message,
+                verified: true,
+                data: new Dictionary<string, string> { ["screenWatchEnabled"] = enable.ToString() })
+            : ActionResult.Fail(outcome.Message, "SCREEN_WATCH_FAILED");
+    }
+
+    private ActionResult FindFiles(ParsedCommand command, CommandContext context)
+    {
+        if (string.IsNullOrWhiteSpace(command.Target))
+        {
+            return ActionResult.Fail("No file name or search term was specified.", "QUERY_NOT_SPECIFIED");
+        }
+
+        var matches = _desktopService.SearchUserFiles(command.Target, command.SecondaryTarget, context.WorkingDirectory)
+            .Where(p => !PathSafety.IsCipherSecretOrAuditFile(p, out _))
+            .ToList();
+
+        if (matches.Count == 0)
+        {
+            return ActionResult.Ok(
+                $"No files matching '{command.Target}' were found in your user folders.",
+                verified: true,
+                data: new Dictionary<string, string> { ["count"] = "0" });
+        }
+
+        var preview = string.Join("\n", matches.Take(8));
+        return ActionResult.Ok(
+            $"Found {matches.Count} matching file(s):\n{preview}",
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["count"] = matches.Count.ToString(),
+                ["firstMatch"] = matches[0],
+                ["matches"] = string.Join("\n", matches)
+            });
+    }
+
+    private ActionResult FindAndOpenFile(ParsedCommand command, CommandContext context)
+    {
+        if (string.IsNullOrWhiteSpace(command.Target))
+        {
+            return ActionResult.Fail("No file name was specified.", "QUERY_NOT_SPECIFIED");
+        }
+
+        var matches = _desktopService.SearchUserFiles(command.Target, command.SecondaryTarget, context.WorkingDirectory)
+            .Where(p => !PathSafety.IsCipherSecretOrAuditFile(p, out _))
+            .ToList();
+
+        if (matches.Count == 0)
+        {
+            return ActionResult.Fail(
+                $"No file matching '{command.Target}' was found in your user folders.",
+                "FILE_NOT_FOUND");
+        }
+
+        var bestMatch = matches[0];
+        var matchedExt = Path.GetExtension(bestMatch);
+        var queryExt = Path.GetExtension(PathSafety.Unquote(command.Target));
+
+        // Defense in depth: if the user searched by bare name ("find and open report") and
+        // the top match on disk is an executable/script ("report.bat"), refuse to launch it
+        // without explicit executable filename confirmation.
+        if (ExecutableLikeExtensions.Contains(matchedExt) && !ExecutableLikeExtensions.Contains(queryExt))
+        {
+            return ActionResult.Fail(
+                $"The closest match '{bestMatch}' is an executable or script ({matchedExt}). Specify the full file name with extension so CIPHER can confirm launching it.",
+                "EXECUTABLE_MATCH_BLOCKED");
+        }
+
+        using var started = Process.Start(new ProcessStartInfo
+        {
+            FileName = bestMatch,
+            UseShellExecute = true,
+            WorkingDirectory = Path.GetDirectoryName(bestMatch) ?? context.WorkingDirectory
+        });
+
+        return ActionResult.Ok(
+            $"Located and opened '{bestMatch}'.",
+            verified: File.Exists(bestMatch),
+            data: new Dictionary<string, string> { ["path"] = bestMatch });
+    }
+
+    private ActionResult ReadTextFile(ParsedCommand command, CommandContext context)
+    {
+        if (string.IsNullOrWhiteSpace(command.Target))
+        {
+            return ActionResult.Fail("No file path was specified.", "PATH_NOT_SPECIFIED");
+        }
+
+        var fullPath = NormalizePath(command.Target, context);
+        if (PathSafety.IsCipherSecretOrAuditFile(fullPath, out var secretReason))
+        {
+            return ActionResult.Fail(secretReason, "PATH_PROTECTED");
+        }
+
+        var read = _desktopService.ReadLocalTextFile(fullPath);
+        if (!read.Success)
+        {
+            return ActionResult.Fail(read.Content, read.ErrorCode ?? "FILE_READ_FAILED");
+        }
+
+        var preview = read.Content.Length <= 600 ? read.Content : read.Content[..600] + "…";
+        var truncNote = read.Truncated ? " (truncated at 64 KiB)" : string.Empty;
+        return ActionResult.Ok(
+            $"Contents of '{Path.GetFileName(fullPath)}'{truncNote}:\n{preview}",
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["path"] = fullPath,
+                ["characterCount"] = read.Content.Length.ToString(),
+                ["truncated"] = read.Truncated.ToString(),
+                ["text"] = read.Content.Length <= 4_000 ? read.Content : read.Content[..4_000]
+            });
+    }
+
+    private ActionResult SystemAudioControl(ParsedCommand command)
+    {
+        var op = (command.Target ?? "status").ToLowerInvariant();
+        switch (op)
+        {
+            case "status":
+            {
+                var status = _audioService.GetStatus();
+                if (!status.IsAvailable)
+                {
+                    return ActionResult.Fail(status.UnavailableReason ?? "Audio endpoint unavailable.", "AUDIO_ENDPOINT_UNAVAILABLE");
+                }
+
+                var muteLabel = status.IsMuted ? " (muted)" : string.Empty;
+                return ActionResult.Ok(
+                    $"Master system volume is {status.VolumePercent}%{muteLabel}.",
+                    verified: true,
+                    data: new Dictionary<string, string>
+                    {
+                        ["volumePercent"] = status.VolumePercent.ToString(),
+                        ["muted"] = status.IsMuted.ToString()
+                    });
+            }
+
+            case "mute":
+            case "unmute":
+            {
+                var targetMute = op == "mute";
+                var (status, verified) = _audioService.SetMute(targetMute);
+                if (!status.IsAvailable)
+                {
+                    return ActionResult.Fail(status.UnavailableReason ?? "Audio endpoint unavailable.", "AUDIO_ENDPOINT_UNAVAILABLE");
+                }
+
+                return ActionResult.Ok(
+                    targetMute
+                        ? $"Muted system audio (volume {status.VolumePercent}%)."
+                        : $"Unmuted system audio (volume {status.VolumePercent}%).",
+                    verified: verified,
+                    data: new Dictionary<string, string>
+                    {
+                        ["volumePercent"] = status.VolumePercent.ToString(),
+                        ["muted"] = status.IsMuted.ToString()
+                    });
+            }
+
+            case "up":
+            case "down":
+            {
+                var step = int.TryParse(command.Argument, out var parsedStep) ? Math.Clamp(parsedStep, 1, 100) : 10;
+                var delta = op == "up" ? step : -step;
+                var (status, verified) = _audioService.AdjustVolumePercent(delta);
+                if (!status.IsAvailable)
+                {
+                    return ActionResult.Fail(status.UnavailableReason ?? "Audio endpoint unavailable.", "AUDIO_ENDPOINT_UNAVAILABLE");
+                }
+
+                return ActionResult.Ok(
+                    $"System volume adjusted to {status.VolumePercent}%.",
+                    verified: verified,
+                    data: new Dictionary<string, string>
+                    {
+                        ["volumePercent"] = status.VolumePercent.ToString(),
+                        ["muted"] = status.IsMuted.ToString()
+                    });
+            }
+
+            case "set":
+            {
+                if (!int.TryParse(command.Argument, out var pct))
+                {
+                    return ActionResult.Fail("Volume level must be a percentage between 0 and 100.", "INVALID_VOLUME_LEVEL");
+                }
+
+                var (status, verified) = _audioService.SetVolumePercent(pct);
+                if (!status.IsAvailable)
+                {
+                    return ActionResult.Fail(status.UnavailableReason ?? "Audio endpoint unavailable.", "AUDIO_ENDPOINT_UNAVAILABLE");
+                }
+
+                return ActionResult.Ok(
+                    $"Set system volume to {status.VolumePercent}%.",
+                    verified: verified,
+                    data: new Dictionary<string, string>
+                    {
+                        ["volumePercent"] = status.VolumePercent.ToString(),
+                        ["muted"] = status.IsMuted.ToString()
+                    });
+            }
+
+            default:
+                return ActionResult.Fail($"Unsupported audio operation '{op}'.", "UNSUPPORTED_AUDIO_OPERATION");
+        }
+    }
+
+    private ActionResult ReadClipboard()
+    {
+        var text = _desktopService.ReadClipboardText() ?? string.Empty;
+        if (text.Length == 0)
+        {
+            return ActionResult.Ok(
+                "The Windows clipboard does not currently contain text.",
+                verified: true,
+                data: new Dictionary<string, string> { ["characterCount"] = "0" });
+        }
+
+        var preview = text.Length <= 400 ? text : text[..400] + "…";
+        return ActionResult.Ok(
+            $"Clipboard text ({text.Length} chars): {preview}",
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["characterCount"] = text.Length.ToString(),
+                ["text"] = text.Length <= 4_000 ? text : text[..4_000]
+            });
+    }
+
+    private ActionResult WriteClipboard(ParsedCommand command)
+    {
+        if (string.IsNullOrEmpty(command.Argument))
+        {
+            return ActionResult.Fail("No text was provided to copy to the clipboard.", "TEXT_NOT_SPECIFIED");
+        }
+
+        var verified = _desktopService.SetClipboardText(command.Argument);
+        return ActionResult.Ok(
+            verified
+                ? $"Copied {command.Argument.Length} character(s) to the Windows clipboard and verified."
+                : "Sent text to the Windows clipboard.",
+            verified: verified,
+            data: new Dictionary<string, string> { ["characterCount"] = command.Argument.Length.ToString() });
+    }
+
+    private ActionResult SystemPowerSession(ParsedCommand command)
+    {
+        var op = (command.Target ?? string.Empty).ToLowerInvariant();
+        return op switch
+        {
+            "lock" => _desktopService.LockCurrentWorkstation()
+                ? ActionResult.Ok("Workstation lock requested via Windows native LockWorkStation.", verified: true)
+                : ActionResult.Fail("Windows rejected LockWorkStation in the current session.", "LOCK_WORKSTATION_FAILED"),
+            "sleep" => _desktopService.SuspendSystemToSleep()
+                ? ActionResult.Ok("System sleep requested.", verified: false)
+                : ActionResult.Fail("Windows could not enter sleep state on this hardware.", "SLEEP_FAILED"),
+            _ => ActionResult.Fail($"Unsupported power session operation '{op}'.", "UNSUPPORTED_POWER_OPERATION")
+        };
+    }
+
+    private ActionResult OpenSystemSettings(ParsedCommand command)
+    {
+        var section = command.Target ?? "home";
+        _desktopService.OpenSettingsSection(section, out var uriUsed);
+        return ActionResult.Ok(
+            $"Opened Windows Settings ({uriUsed}).",
+            verified: false,
+            data: new Dictionary<string, string> { ["settingsUri"] = uriUsed });
+    }
+
+    private ActionResult DiagnoseSystemHealth()
+    {
+        var snap = _diagnosticsService.CaptureHealthSnapshot(includeEventLogs: true);
+        var statusWord = snap.Warnings.Count == 0 ? "Healthy" : $"{snap.Warnings.Count} issue(s) detected";
+        var drives = snap.DriveSummaries.Count > 0 ? string.Join(", ", snap.DriveSummaries) : "No fixed drives reported";
+        var top3 = string.Join(", ", snap.TopProcesses.Take(3).Select(p => $"{p.ProcessName} ({p.WorkingSetMiB:F0} MiB)"));
+
+        var lines = new List<string>
+        {
+            $"PC Diagnostics [{statusWord}]: CPU {snap.CpuPercent:F1}% | RAM {snap.MemoryLoadPercent}% used ({snap.AvailableRamGiB:F2}/{snap.TotalRamGiB:F2} GiB free) | Power: {snap.PowerSummary} | Network: {snap.ActiveNetworkAdapters} active adapter(s).",
+            $"Storage: {drives}.",
+            $"Top memory processes: {top3}."
+        };
+
+        if (snap.Warnings.Count > 0)
+        {
+            lines.Add("Alerts: " + string.Join(" ", snap.Warnings));
+        }
+
+        if (snap.RecentEventErrors.Count > 0)
+        {
+            lines.Add("Recent Windows Event Log errors (24h): " + string.Join(" | ", snap.RecentEventErrors));
+        }
+
+        return ActionResult.Ok(
+            string.Join("\n", lines),
+            verified: true,
+            data: new Dictionary<string, string>
+            {
+                ["cpuPercent"] = snap.CpuPercent.ToString("F1", System.Globalization.CultureInfo.InvariantCulture),
+                ["memoryLoadPercent"] = snap.MemoryLoadPercent.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["availableRamGiB"] = snap.AvailableRamGiB.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
+                ["hungWindowCount"] = snap.HungWindows.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["warningCount"] = snap.Warnings.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            });
+    }
+
+    private ActionResult ListTopProcesses()
+    {
+        var top = _diagnosticsService.GetTopResourceProcesses(8);
+        var summary = string.Join(
+            "; ",
+            top.Select(p => $"{p.ProcessName} (PID {p.ProcessId}: {p.WorkingSetMiB:F1} MiB, {p.CpuSeconds:F1}s CPU{(p.Responding ? string.Empty : ", NOT RESPONDING")})"));
+
+        return ActionResult.Ok(
+            $"Top resource-consuming processes: {summary}",
+            verified: true,
+            data: new Dictionary<string, string> { ["count"] = top.Count.ToString() });
+    }
+
+    private ActionResult CloseUnresponsiveApp(ParsedCommand command)
+    {
+        if (string.IsNullOrWhiteSpace(command.Target))
+        {
+            return ActionResult.Fail("No application name was specified.", "APPLICATION_NOT_SPECIFIED");
+        }
+
+        var outcome = _diagnosticsService.TerminateFrozenApplication(command.Target);
+        if (outcome.Terminated)
+        {
+            return ActionResult.Ok(outcome.Message, verified: true);
+        }
+
+        return ActionResult.Fail(
+            outcome.Message,
+            outcome.FoundButResponsive ? "APPLICATION_STILL_RESPONSIVE" : "UNRESPONSIVE_APP_NOT_FOUND");
+    }
+
+    private static bool IsCipherShellWindow(SystemDiagnosticsService.NativeWindowSnapshot window)
+    {
+        return window.ProcessId == Environment.ProcessId &&
+               string.Equals(window.Title, "CIPHER", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string NormalizePath(string path, CommandContext context)

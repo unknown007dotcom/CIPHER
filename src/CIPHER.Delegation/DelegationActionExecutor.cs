@@ -20,10 +20,11 @@ public sealed class DelegationActionExecutor : IActionExecutor
 {
     internal const string SystemPrompt =
         "You are assisting CIPHER, an offline-first desktop assistant for Windows. " +
-        "Answer concisely in plain text. If the user asks for a desktop action, reply with one " +
-        "suggested command on its own line prefixed with 'COMMAND: ' using CIPHER command syntax " +
-        "(for example 'COMMAND: open notepad'). CIPHER shows suggestions to the user for approval " +
-        "and never runs them automatically. Never claim you executed anything yourself.";
+        "Answer concisely in plain text. If the user asks for a desktop action or multi-step workflow, " +
+        "reply with one or more suggested commands, each on its own line prefixed with 'COMMAND: ' using " +
+        "CIPHER command syntax (for example 'COMMAND: open notepad'). CIPHER shows single or multi-step " +
+        "suggestions to the user for approval and never runs them automatically. Never claim you executed " +
+        "anything yourself.";
 
     private readonly Func<AiDelegationOptions> _optionsProvider;
     private readonly OpenAiChatClient _client;
@@ -89,7 +90,13 @@ public sealed class DelegationActionExecutor : IActionExecutor
             return ActionResult.Fail($"The external AI request failed: {ex.Message}", "AI_REQUEST_FAILED");
         }
 
-        var suggestion = ExtractSuggestedCommand(answer);
+        var suggestions = ExtractSuggestedCommands(answer);
+        var suggestion = suggestions.Count switch
+        {
+            0 => null,
+            1 => suggestions[0],
+            _ => WorkflowSyntax.FormatWorkflowCommand(suggestions)
+        };
         var artifactPath = await SaveArtifactAsync(options, endpointUri, prompt, answer, cancellationToken)
             .ConfigureAwait(false);
 
@@ -108,26 +115,51 @@ public sealed class DelegationActionExecutor : IActionExecutor
         if (suggestion is not null)
         {
             data["suggestedCommand"] = suggestion;
-            message += $"\nSuggested command placed in the input box for your review — it was NOT executed: {suggestion}";
+            data["suggestedStepCount"] = suggestions.Count.ToString(CultureInfo.InvariantCulture);
+            message += suggestions.Count == 1
+                ? $"\nSuggested command placed in the input box for your review — it was NOT executed: {suggestion}"
+                : $"\nSuggested {suggestions.Count}-step workflow placed in the input box for your review — it was NOT executed: {suggestion}";
         }
 
         return ActionResult.Ok(message, verified: artifactPath is not null, data: data);
     }
 
-    /// <summary>Extracts a “COMMAND: …” proposal line, if the reply contains one.</summary>
-    internal static string? ExtractSuggestedCommand(string answer)
+    /// <summary>Extracts all “COMMAND: …” proposal lines (up to <see cref="WorkflowRunner.MaxSteps"/>).</summary>
+    internal static IReadOnlyList<string> ExtractSuggestedCommands(string answer)
     {
+        var results = new List<string>();
         foreach (var rawLine in answer.Split('\n'))
         {
-            var line = rawLine.Trim().TrimStart('-', '*', '>');
+            var line = rawLine.Trim().TrimStart('-', '*', '>').Trim();
+            // Strip optional numbered list prefixes like "1. COMMAND: ..." or "2) COMMAND: ...".
+            var dotIndex = line.IndexOfAny(new[] { '.', ')' });
+            if (dotIndex > 0 && dotIndex <= 3 && line[..dotIndex].All(char.IsDigit))
+            {
+                line = line[(dotIndex + 1)..].Trim();
+            }
+
             if (line.StartsWith("COMMAND:", StringComparison.OrdinalIgnoreCase))
             {
                 var suggestion = line["COMMAND:".Length..].Trim().Trim('`', '"');
-                return suggestion.Length == 0 ? null : suggestion;
+                if (suggestion.Length > 0)
+                {
+                    results.Add(suggestion);
+                    if (results.Count >= WorkflowRunner.MaxSteps)
+                    {
+                        break;
+                    }
+                }
             }
         }
 
-        return null;
+        return results;
+    }
+
+    /// <summary>Extracts the first “COMMAND: …” proposal line, if any.</summary>
+    internal static string? ExtractSuggestedCommand(string answer)
+    {
+        var commands = ExtractSuggestedCommands(answer);
+        return commands.Count == 0 ? null : commands[0];
     }
 
     private static async Task<string?> SaveArtifactAsync(

@@ -155,6 +155,28 @@ public sealed class DelegationTests : IDisposable
         Assert.Null(store.Load());
     }
 
+    [Fact]
+    public async Task MultiStepCommandPlan_FormatsReviewableWorkflowWithoutExecuting()
+    {
+        var handler = new StubHttpMessageHandler();
+        handler.Enqueue(
+            HttpStatusCode.OK,
+            "{\"choices\":[{\"message\":{\"content\":\"Here is a plan:\\nCOMMAND: open Notepad\\nCOMMAND: switch to Notepad\\nCOMMAND: type Hello workflow\"}}]}");
+        var executor = CreateExecutor(handler, o => o with { ApiKey = "sk-test-key" });
+
+        var result = await executor.ExecuteAsync(
+            Parse("ask ai draft a note in Notepad"),
+            CommandContext.Current,
+            CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.NotNull(result.Data);
+        Assert.Equal("workflow: open Notepad ; switch to Notepad ; type Hello workflow", result.Data!["suggestedCommand"]);
+        Assert.Equal("3", result.Data["suggestedStepCount"]);
+        Assert.True(WorkflowSyntax.TryParseSteps(result.Data["suggestedCommand"], out var steps));
+        Assert.Equal(new[] { "open Notepad", "switch to Notepad", "type Hello workflow" }, steps);
+    }
+
     private DelegationActionExecutor CreateExecutor(
         StubHttpMessageHandler handler,
         Func<AiDelegationOptions, AiDelegationOptions> configure)

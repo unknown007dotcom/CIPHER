@@ -193,16 +193,35 @@ read-only property), which is why shell-level harnesses matter even when unit te
 - Close an application with unsaved data and confirm CIPHER requests a graceful close but does not
   force-kill it.
 
-## Performance testing
+## Performance testing (Stage 11) & Offline Vision / Workflows (Stage 12)
 
-No performance result is claimed yet. Stage 11 must measure on representative modest hardware:
+`CIPHER.Benchmark` (`benchmark.bat`) runs on every Windows CI build, measuring deterministic
+parser/policy latencies, stateless and SQLite-journaled `TaskEngine` throughput, SQLite memory
+lookups, SHA-256 audit-chain append/verify latencies, `CIPHER.exe --safe-mode` startup and idle
+RAM/CPU, and `CIPHER.msi` size + silent install/uninstall timings (`docs/TEST_REPORT_STAGE11.md`).
 
-- idle RAM and CPU after 10 minutes;
-- normal RAM during desktop and browser tasks;
-- peak RAM during voice/browser work;
-- parser and memory-retrieval latency;
-- simple command latency;
-- application launch overhead;
-- installer size and installation time.
+`CIPHER.VisionTest` runs on every Windows CI build (`docs/TEST_REPORT_STAGE12.md`), verifying
+offline PNG OCR (`Windows.Media.Ocr`), secret/audit path policy blocking, and lazy OCR fallback
+on a custom-painted WinForms window with zero UI Automation text patterns. `scripts/verify-offline-install.ps1`
+(`verify-install.bat`) verifies silent MSI installation, bundled offline payloads, self-contained
+`CIPHER.exe` launch, clean uninstall, and `%LocalAppData%\CIPHER` user-data preservation.
 
-Publish the exact hardware, Windows build, CIPHER commit, and measurement method with results.
+## Local AI Brain & Windows Native PC Operator testing (Stage 13)
+
+`CIPHER.BrainTest` (`src\CIPHER.BrainTest\bin\Release\net10.0-windows10.0.19041.0\CIPHER.BrainTest.exe`)
+runs on every Windows CI build (`docs/TEST_REPORT_STAGE13.md`), executing 10 live end-to-end
+checks against Windows OS APIs and `CIPHER.Brain`:
+
+1. `InstalledAppCatalog` live Windows Start Menu + Registry discovery (`list installed apps`).
+2. `SystemDiagnosticsService` Win32 `GlobalMemoryStatusEx`, `GetSystemTimes`, disk, and process telemetry.
+3. Live WinForms target window enumeration, `what is on my screen` content inspection, and Win32
+   `maximize`, `snap left`, `minimize`, and `restore window` verification.
+4. Native Win32 GDI `BitBlt` + `PngBitmapEncoder` desktop PNG screenshot capture and PNG header check.
+5. Native STA Windows Clipboard write and verified read-back.
+6. Bounded user-file search, UTF-8 text file reading, `EXECUTABLE_MATCH_BLOCKED` bare-name script
+   spoofing defense, and `%LocalAppData%\CIPHER` secret/audit path blocking.
+7. `CloseUnresponsiveApp` refusal to force-kill a healthy responsive window (`APPLICATION_STILL_RESPONSIVE`).
+8. `NativeAudioService` Windows CoreAudio COM volume probe (live mixer or clean headless-VM reporting).
+9. Phonetic/Jarvis wake-word (`Hey Jarvis`) + `HybridLocalBrain` (`EmbeddedNLU`) compound workflow execution.
+10. Live `127.0.0.1` loopback OpenAI-compatible SLM server inference (`LocalSLM`) -> policy-validated execution.
+

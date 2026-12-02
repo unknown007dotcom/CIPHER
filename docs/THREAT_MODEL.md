@@ -70,10 +70,11 @@ and where each mitigation lives in the code.
   points into a protected one is not detected lexically (the Windows ACLs still apply).
   Restores never use a recorded origin that is protected; they fall back to the Recovered
   folder.
-- **Name-based field guards are conservative.** Credential/dangerous-name detection is
-  substring-based: it can over-block innocent names (a "Shipping" field contains "pin") but
-  is layered over runtime checks (UI Automation `IsPassword`, browser `type=password`)
-  that block actual credential controls regardless of label.
+- **Name-based field guards use identifier token matching.** Credential and dangerous-control
+  detection splits labels, snake_case, kebab-case, and camelCase identifiers into word tokens
+  (so `"userPin"`, `"pin_code"`, and `"PIN2"` are blocked without over-blocking `"Shipping"`),
+  layered over runtime checks (UI Automation `IsPassword` on both named and focused controls,
+  browser `type=password`) that block actual credential controls regardless of label.
 - **Audit rotation starts a fresh chain.** The rotated archive (`cipher-audit.log.1`) is a
   separate chain with its own genesis; verify after rotation covers the active file.
 - **Model/voice supply chain.** The Vosk model and eSpeak NG binaries used in CI and any
